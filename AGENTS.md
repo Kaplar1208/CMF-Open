@@ -88,6 +88,7 @@ Fase 4 en la rama `companion/phase4` (2026-12-16), sin probar aún en hardware. 
   - El detalle admite plantillas (`'{pressure_hpa} hPa'`), que se omiten si falta el campo, y `labels`, que renombran valores (o los ocultan con ""). Las fechas ISO se muestran como dd/MM HH:mm.
   - Como la app guarda su storage en memoria, se detiene antes de escribir y se arranca después. «Borrar datos de la app» ahora hace lo mismo; antes, con la app corriendo, los datos volvían.
   - Borrar en el teléfono no borra en Supabase.
+- Carátula 2.3.0 (APK `cmf-companion-fase4j.apk`): en y 418 muestra ↑ amanecer y ↓ atardecer en hora local del sitio. La app (1.4.1) publica `weather.sunrise`/`sunset` como «HH:MM», tomadas tal cual del texto de Open-Meteo, sin pasar por la zona horaria de QuickJS. Sin red, ahí aparece SIN RED.
 - AOD: la carátula de foto no controla el AOD. Solo una carátula estructurada tiene capa AOD (tag 0x22, `docs/09-structured-dials.md`). El usuario lo dejó para después.
 - Cuidado: `[IO.File]::WriteAllText` con un `$t` nulo (por ejemplo, si `ReadAllText` falló por una ruta relativa al cwd de .NET) deja el archivo vacío; pasó con `faces/build.gradle.kts` y se restauró con git.
 

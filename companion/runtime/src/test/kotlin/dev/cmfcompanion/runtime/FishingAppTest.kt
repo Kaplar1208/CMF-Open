@@ -127,6 +127,8 @@ class FishingAppTest {
         assertEquals("up_mild", w["trend"]!!.jsonPrimitive.content)
         assertEquals("Sube leve", w["trend_label"]!!.jsonPrimitive.content)
         assertEquals("1797426300000", w["sunrise_ms"].toString()) // 07:05 at UTC-6
+        assertEquals("07:05", w["sunrise"]!!.jsonPrimitive.content)
+        assertEquals("18:10", w["sunset"]!!.jsonPrimitive.content)
         val t = state["tactics"] as JsonObject
         assertEquals("ORILLA VIENTO", t["tactic"]!!.jsonPrimitive.content)
         assertTrue(t["activity"]!!.jsonPrimitive.content in setOf("ACTIVA", "MODERADA"), t.toString())

@@ -65,7 +65,7 @@ class FacesTest {
         fun state(solunar: String) = """{"lure":"Senko Negro/Rojo (Texas) 5 pulgadas","today":3,"placeSet":true,"auto":true,
                "weather":{"pressure_hpa":1019.6,"pressure_trend":"down","trend_arrow":"↓","trend":"down_mild",
                "trend_label":"Baja leve","wind_kmh":8.2,"wind_cardinal":"NE","temp_c":17.4,"moon_pct":41,
-               "moon_name":"Creciente","stale":false},
+               "moon_name":"Creciente","stale":false,"sunrise":"07:05","sunset":"18:10"},
                "tactics":{"window":"golden","activity":"ACTIVA","color":"#4ade80","tactic":"FONDO / LENTO","trend_label":"Baja leve"},
                "solunar":$solunar}"""
         var withData: AwtRaster? = null

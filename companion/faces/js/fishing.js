@@ -8,11 +8,12 @@
 //   y 287     etiqueta de la ventana solunar (VENTANA MAYOR/MENOR o VENTANA 45m) sobre la línea
 //   y 318     barra táctica, siempre: ● ACTIVIDAD · TÁCTICA
 //   y 354     luna y capturas de hoy · y 390 señuelo (22→16 px y "…" si no cabe)
+//   y 418     ↑ amanecer ↓ atardecer (o SIN RED)
 
 export const face = {
   id: 'fishing',
   name: 'Pesca',
-  version: '2.2.0',
+  version: '2.3.0',
   author: 'CMF Companion',
   description: 'Presión y su tendencia, viento, temperatura, actividad y táctica sugerida, ventana solunar, luna, capturas de hoy y señuelo.',
   tags: ['live', 'fishing', 'weather'],
@@ -263,9 +264,18 @@ export default function draw(ctx, env) {
   // Señuelo (y 390): de 22 a 16 px y "…" solo si aun así no cabe; "--" sin datos.
   ctx.fillStyle = state && state.lure ? lureColor : '#64748b'
   ctx.fillText(fitFont(ctx, state && state.lure ? String(state.lure) : '--', safeWidth(390) - 8, 22, 16), C, 390)
+  // Amanecer y atardecer (y 418), hora local del sitio; sin conexión manda el aviso.
   if (w && w.stale) {
     ctx.fillStyle = '#fb923c'
-    ctx.font = 'bold 13px sans-serif'
+    ctx.font = 'bold 14px sans-serif'
     ctx.fillText('SIN RED', C, 418)
+  } else if (w && w.sunrise && w.sunset) {
+    const f = 'bold 16px sans-serif'
+    row(ctx, C, 418, [
+      { text: '↑', font: f, color: '#fbbf24' },
+      { text: w.sunrise, font: f, color: '#e2e8f0', gap: 3 },
+      { text: '↓', font: f, color: '#fb923c', gap: 14 },
+      { text: w.sunset, font: f, color: '#e2e8f0', gap: 3 },
+    ])
   }
 }

@@ -12,7 +12,7 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.4.0',
+  version: '1.4.1',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
@@ -98,6 +98,8 @@ export function localIsoToMs(iso, offsetSec) {
   if (!m) return null
   return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - (Number(offsetSec) || 0) * 1000
 }
+
+const hhmm = (iso) => (/T(\d{2}:\d{2})/.exec(String(iso || '')) || [])[1] || null
 
 const HOUR = 3600000
 const DAY = 24 * HOUR
@@ -299,6 +301,9 @@ export function parseOpenMeteo(payload, now = Date.now()) {
     trend_label: label,
     sunrise_ms: localIsoToMs((daily.sunrise || [])[0], offset),
     sunset_ms: localIsoToMs((daily.sunset || [])[0], offset),
+    // "07:05": hora local del sitio de pesca, tal como la da Open-Meteo (para la carátula).
+    sunrise: hhmm((daily.sunrise || [])[0]),
+    sunset: hhmm((daily.sunset || [])[0]),
     wind_kmh: round1(wind),
     wind_dir_deg: round1(dir),
     wind_cardinal: cardinal(dir),
