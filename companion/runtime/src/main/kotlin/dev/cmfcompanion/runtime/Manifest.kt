@@ -30,6 +30,45 @@ data class SettingSpec(
 )
 
 /**
+ * `records` is our extension: an array the app keeps in `watch.storage[key]` that the phone
+ * lists (newest first) and lets the user delete item by item. [title] is a field name; each
+ * [detail] entry is a field name or a template like "{pressure_hpa} hPa" (left out when a field
+ * is missing). [labels] rename values ("major" → "ventana mayor"; "" hides them).
+ */
+data class RecordSpec(
+    val key: String,
+    val label: String,
+    val title: String,
+    val detail: List<String>,
+    val labels: Map<String, String> = emptyMap(),
+) {
+    /** Title and detail line of one item. */
+    fun describe(item: JsonObject): Pair<String, String> {
+        fun value(field: String): String? {
+            val p = item[field] as? JsonPrimitive ?: return null
+            val raw = p.contentOrNull ?: return null
+            labels[raw]?.let { return it.ifEmpty { null } }
+            ISO_DATE.find(raw)?.let { m -> return "${m.groupValues[3]}/${m.groupValues[2]} ${m.groupValues[4]}:${m.groupValues[5]}" }
+            return raw
+        }
+        val parts = detail.mapNotNull { d ->
+            if ('{' !in d) value(d)
+            else {
+                var missing = false
+                val out = FIELD.replace(d) { m -> value(m.groupValues[1]) ?: run { missing = true; "" } }
+                out.takeUnless { missing }
+            }
+        }
+        return (value(title) ?: "—") to parts.joinToString(" · ")
+    }
+
+    private companion object {
+        val FIELD = Regex("""\{([A-Za-z0-9_]+)\}""")
+        val ISO_DATE = Regex("""^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})""")
+    }
+}
+
+/**
  * `export const manifest` of a cmfkit app. `tickSeconds` is null when ticks are off; an absent
  * `tickInterval` means 1 s, as in the web worker.
  */
@@ -47,6 +86,7 @@ data class AppManifest(
     val tags: List<String>,
     /** The manifest as JSON, to cache it without loading the app again. */
     val raw: String,
+    val records: List<RecordSpec> = emptyList(),
 ) {
     /** Values for `watch.settings`: the saved value of each declared key, else its default. */
     fun resolveSettings(saved: Map<String, JsonElement>): JsonObject = JsonObject(
@@ -114,11 +154,29 @@ data class AppManifest(
             }?.toSet() ?: emptySet()
             val tags = (root["tags"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
 
+            val records = (root["records"] as? JsonArray)?.mapIndexedNotNull { i, el ->
+                val o = el as? JsonObject
+                fun str(k: String) = (o?.get(k) as? JsonPrimitive)?.contentOrNull
+                val key = str("key")
+                val title = str("title")
+                if (key.isNullOrBlank() || title.isNullOrBlank()) {
+                    errors += "manifest.records[$i] needs key and title"; null
+                } else {
+                    RecordSpec(
+                        key, str("label") ?: key, title,
+                        (o?.get("detail") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList(),
+                        (o?.get("labels") as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap()
+                            ?: emptyMap(),
+                    )
+                }
+            } ?: emptyList()
+
             if (errors.isNotEmpty()) throw ManifestException(errors)
             return AppManifest(
                 id = id!!, name = name!!, version = version!!, description = description!!,
                 author = text("author", false), icon = text("icon", false), tickSeconds = tick,
                 buttons = buttons, settings = settings, permissions = permissions, tags = tags, raw = json,
+                records = records,
             )
         }
 

@@ -84,6 +84,10 @@ Fase 4 en la rama `companion/phase4` (2026-12-16), sin probar aún en hardware. 
     - «Modo fijo en el spot» (`stayPut`) quita la regla ORILLA VIENTO: la táctica cae en FONDO / LENTO, SUPERFICIE / MEDIA o MEDIA AGUA.
     - La ubicación se reintenta en cada tick hasta obtenerla. El log de fase4f mostró que el permiso se había dado después del primer intento.
   - Carátula 2.2.0 (sugerencia de Gemini): la barra táctica (y 318) muestra siempre la actividad y la táctica. La ventana solunar es una etiqueta compacta sobre la línea de y 287: verde con VENTANA MAYOR/MENOR, o «VENTANA 45m» en amarillo sobre gris. El señuelo va de 22 a 16 px y muestra «--» sin datos.
+- Capturas en el teléfono (APK `cmf-companion-fase4i.apk`): extensión `records` del manifest, `RecordSpec` en `Manifest.kt` y `ui/RecordsCard.kt`. El teléfono lista `watch.storage[key]`, de la más nueva a la más vieja (10 y luego «Ver todas»), y borra una a una con confirmación, por `id` si lo hay.
+  - El detalle admite plantillas (`'{pressure_hpa} hPa'`), que se omiten si falta el campo, y `labels`, que renombran valores (o los ocultan con ""). Las fechas ISO se muestran como dd/MM HH:mm.
+  - Como la app guarda su storage en memoria, se detiene antes de escribir y se arranca después. «Borrar datos de la app» ahora hace lo mismo; antes, con la app corriendo, los datos volvían.
+  - Borrar en el teléfono no borra en Supabase.
 - AOD: la carátula de foto no controla el AOD. Solo una carátula estructurada tiene capa AOD (tag 0x22, `docs/09-structured-dials.md`). El usuario lo dejó para después.
 - Cuidado: `[IO.File]::WriteAllText` con un `$t` nulo (por ejemplo, si `ReadAllText` falló por una ruta relativa al cwd de .NET) deja el archivo vacío; pasó con `faces/build.gradle.kts` y se restauró con git.
 

@@ -75,6 +75,10 @@ class FishingAppTest {
         val c = saved.single() as JsonObject
         assertEquals(false, c["synced"]!!.jsonPrimitive.boolean)
         assertEquals("Crankbait", c["lure"]!!.jsonPrimitive.content)
+        // What the phone shows in the Capturas list (manifest `records`).
+        val (title, detail) = host.manifest.records.single().describe(c)
+        assertEquals("Crankbait", title)
+        assertTrue(detail.matches(Regex("""\d\d/\d\d \d\d:\d\d · 1013\.2 hPa · 21\.4°C( · ventana (mayor|menor))? · sin subir""")), detail)
         assertEquals("1013.2", c["pressure_hpa"].toString())
         assertTrue(c["moon_phase"]!!.jsonPrimitive.content.matches(Regex("""\p{L}+ \d+%""")))
         assertTrue(c["timestamp"]!!.jsonPrimitive.content.matches(Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d""")))

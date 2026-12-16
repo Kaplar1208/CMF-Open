@@ -12,7 +12,7 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.3.0',
+  version: '1.4.0',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
@@ -20,6 +20,14 @@ export const manifest = {
   permissions: ['network', 'location'],
   tags: ['outdoors'],
   buttons: { play: 'Registrar captura', pause: 'Registrar captura' },
+  // Extensión de CMF Companion: el teléfono lista las capturas y deja borrar cada una.
+  records: [{
+    key: 'catches',
+    label: 'Capturas',
+    title: 'lure',
+    detail: ['{timestamp}', '{pressure_hpa} hPa', '{temp_c}°C', '{solunar_window}', '{synced}'],
+    labels: { major: 'ventana mayor', minor: 'ventana menor', none: '', true: '', false: 'sin subir' },
+  }],
   settings: [
     {
       key: 'lures',

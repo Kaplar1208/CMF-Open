@@ -252,6 +252,7 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
             )
         }
         if ("location" in m.permissions) item { LocationCard() }
+        items(m.records, key = { "rec-" + it.key }) { r -> RecordsCard(m.id, r, running) }
         if (m.buttons.isNotEmpty()) item {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
@@ -311,7 +312,15 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
         item { HorizontalDivider() }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { repo.clearData(m.id); message = "Datos borrados" }) { Text("Borrar datos de la app") }
+                TextButton(onClick = {
+                    // A running app would write its in-memory copy back: stop it around the clear.
+                    scope.launch {
+                        if (running) AppManager.stop()
+                        repo.clearData(m.id)
+                        if (running) runCatching { AppManager.start(m.id) }
+                        message = "Datos borrados"
+                    }
+                }) { Text("Borrar datos de la app") }
                 if (!e.bundled) TextButton(onClick = {
                     scope.launch {
                         if (running) AppManager.stop()
