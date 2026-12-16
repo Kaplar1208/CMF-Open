@@ -1,18 +1,20 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { trackEvent } from '@/lib/analytics'
+import { decodeMusicButton } from '@/lib/apps/buttons'
 import type { Button } from '@/lib/apps/manifest'
 import { DisplayStore } from '@/lib/display'
 import { OPS, sameOp } from '@/lib/protocol/opcodes'
 import { AuthError, Session } from '@/lib/session'
 import { runAutoSync, shouldSync, loadSyncConfig } from '@/lib/sync/auto-sync'
-import { BUTTON_CODES, SimWatch, type ButtonName } from '@/lib/transport/sim'
+import { SimWatch, type ButtonName } from '@/lib/transport/sim'
 import type { Transport } from '@/lib/transport/types'
+import { KeepAlive } from '@/lib/native/keepalive'
+import { isPickerCancel, NativeBleTransport, nativeBleAvailable } from '@/lib/transport/nativeble'
 import { WebBleTransport } from '@/lib/transport/webble'
 import { loadAuthkey, saveAuthkey } from './keys'
 import { WatchContext, type ConnectionStatus, type WatchInfo, type WireLog } from './watch-context'
 
-const CODE_TO_BUTTON = new Map<number, Button>(Object.entries(BUTTON_CODES).map(([name, code]) => [code, name as Button]))
 
 export function WatchProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<ConnectionStatus>('disconnected')
@@ -38,6 +40,7 @@ export function WatchProvider({ children }: { children: ReactNode }) {
       try {
         transport.current = t
         t.onDisconnect = () => {
+          void KeepAlive.stop().catch(() => {})
           setStatus('disconnected')
           setSession(null)
           toast.message('Watch disconnected')
@@ -49,8 +52,11 @@ export function WatchProvider({ children }: { children: ReactNode }) {
         s.onMessage((msg) => {
           let b: Button | `raw:${string}` | null = null
           if (sameOp(msg.op, OPS.MUSIC_BUTTON) && msg.payload.length) {
-            const code = msg.payload[0]
-            b = CODE_TO_BUTTON.get(code) ?? `raw:${code.toString(16).padStart(2, '0')}`
+            // Spike: the button code map is unconfirmed on the Watch 3 Pro; log the whole payload.
+            const hex = [...msg.payload].map((x) => x.toString(16).padStart(2, '0')).join(' ')
+            console.info(`[cmf-button] payload ${hex}`)
+            log('..', `music button payload ${hex}`)
+            b = decodeMusicButton(msg.payload)
           } else if (sameOp(msg.op, OPS.FIND_PHONE)) b = 'find_phone'
           if (b) {
             log('..', `button ${b}`)
@@ -82,6 +88,8 @@ export function WatchProvider({ children }: { children: ReactNode }) {
         setMode(m)
         setStatus('connected')
         setConnectOpen(false)
+        // Native app: keep the process and the WebView's JS running with the screen off.
+        if (m === 'ble') void KeepAlive.start().catch((e) => log('!!', `keep-alive failed: ${(e as Error).message}`))
         toast.success(`Connected to ${t.name}`)
         trackEvent(`connect/${m}`)
 
@@ -121,11 +129,11 @@ export function WatchProvider({ children }: { children: ReactNode }) {
   }, [attach, log])
 
   const connectBle = useCallback(async () => {
-    let t: WebBleTransport
+    let t: Transport
     try {
-      t = await WebBleTransport.request()
+      t = nativeBleAvailable() ? await NativeBleTransport.request() : await WebBleTransport.request()
     } catch (e) {
-      if ((e as Error).name !== 'NotFoundError') setError((e as Error).message)
+      if ((e as Error).name !== 'NotFoundError' && !isPickerCancel(e)) setError((e as Error).message)
       return
     }
     await attach(t, 'ble', new DisplayStore())
@@ -136,6 +144,7 @@ export function WatchProvider({ children }: { children: ReactNode }) {
     transport.current = null
     if (t) t.onDisconnect = undefined
     await t?.disconnect()
+    await KeepAlive.stop().catch(() => {})
     setSession(null)
     setStatus('disconnected')
     setMode(null)

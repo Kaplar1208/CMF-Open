@@ -1,15 +1,18 @@
-import { Bluetooth, Copy, Cpu, Loader2, TriangleAlert, Watch } from 'lucide-react'
+import { BatteryCharging, Bluetooth, Copy, Cpu, Loader2, TriangleAlert, Watch } from 'lucide-react'
 import { toast } from 'sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { KeepAlive } from '@/lib/native/keepalive'
+import { nativeBleAvailable } from '@/lib/transport/nativeble'
 import { webBluetoothAvailable } from '@/lib/transport/webble'
 import { useWatch } from '@/state/watch-context'
 
 export function ConnectDialog() {
   const w = useWatch()
   const busy = w.status === 'connecting'
-  const ble = webBluetoothAvailable()
+  const native = nativeBleAvailable()
+  const ble = webBluetoothAvailable() || native
 
   return (
     <Dialog open={w.connectOpen} onOpenChange={(o) => !busy && w.setConnectOpen(o)}>
@@ -50,6 +53,20 @@ export function ConnectDialog() {
               </span>
             </span>
           </button>
+
+          {native && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void KeepAlive.requestBatteryExemption().then((ok) =>
+                  toast.message(ok ? 'Battery optimisation is off for this app' : 'Allow it in the system dialog'),
+                )
+              }
+            >
+              <BatteryCharging /> Exclude from battery optimisation
+            </Button>
+          )}
 
           {!ble && (
             <Alert>

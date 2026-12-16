@@ -20,8 +20,29 @@ Decisiones (2026-12-15):
 - La consola de Windows (cp1252) no imprime ↑↓→: los scripts hacen `sys.stdout.reconfigure(encoding="utf-8")`.
 - `data/`, `out/` y `.env` de `custom/fishing` están en `.gitignore`.
 
+## App compañera Android (spike, rama `argon/native-ble-spike`)
+Objetivo a largo plazo: app compañera extensible (apps JS con el SDK de cmfkit, carátulas dinámicas, notificaciones), no solo pesca. Guía de la prueba: `custom/companion-spike/README.md`.
+
+Hallazgos (2026-12-15):
+- La app Capacitor original (`web/android`) no conectaba al reloj: la WebView no tiene Web Bluetooth y el Kotlin viejo (`WatchSyncService`, `SyncPlugin`, `ble/`, `protocol/`, `sync/`) usa otro framing/opcodes, sin login. No usarlo. Su README promete cosas que el código no hace.
+- El protocolo completo y fiable está en TS (`web/src/lib/session.ts`, `protocol/`).
+- Spike: `NativeBleTransport` (`@capacitor-community/bluetooth-le`) + `KeepAliveService`/`KeepAlivePlugin` (foreground connectedDevice + wake lock) + `MainActivity` reanuda la WebView en onPause/onStop. App de prueba `custom/companion-spike/alive-test.js`.
+- `npm run build` falla en upstream por `public/*/index.json` desactualizado; usar `npx tsc -b; npx vite build`.
+- Verificado en hardware (Watch 3 Pro, Xiaomi 25078PC3EG, Android 15): Bluetooth nativo, pairing (AT GETSECRET), login con clave guardada, foreground service OK.
+- Botones de música (`FFFF:A05D`) mandan 2 bytes: `01 00` play/pausa (un solo botón), `02 00` anterior, `02 01` siguiente. Decodificador en `web/src/lib/apps/buttons.ts`. El core Python (`DEFAULT_BUTTON_MAP`, solo payload[0]) está mal para este reloj: anterior/siguiente llegan como "pause"; `custom/fishing` registraría capturas con ellos hasta corregirlo.
+- `gemini_code` (Neon) falló dos veces con "status ERROR" vacío en esta tarea; se implementó a mano.
+
+Resultado de la prueba de pantalla apagada: el proceso principal (FGS) sobrevive y mantiene BLE; el proceso de la WebView lo congela HyperOS (`SmartPower`) aunque se use `setRendererPriorityPolicy(IMPORTANT, false)`. Opción 1 (lógica en WebView) descartada → opción 2.
+
+## App compañera nativa (opción 2)
+Diseño en `custom/companion/DESIGN.md` (borrador, pendiente de revisión del usuario): núcleo Kotlin en el servicio (protocolo portado del TS, validado con `web/src/lib/__fixtures__/vectors.json`), apps JS en QuickJS (`dokar3/quickjs-kt`) con el mismo contrato del Worker web, carátulas con shim Canvas nativo, UI Compose, CDM para segundo plano. Proyecto previsto en `companion/` en un fork propio.
+
+Otros hallazgos del análisis: `stretch.js`, `journal.js` y `bpm.js` llaman `watch.notify`/`watch.vibrate`, que no existen en el SDK; el login del TS (`POLL + "CMF App Store"`) y el de Python (`0xA5 + "CMF Watch 3 Pro"`) difieren; 13 carátulas usan `Math.random` en vez de `env.random`.
+
 ## Pendientes
 - Confirmar en hardware el mapeo de botones de música (`uv run cmfkit listen`); cmfkit lo marca como no confirmado. Si difiere, sobreescribir `button_map` en `FishingApp`.
 - Confirmar que la fuente del reloj muestra ↑↓→ en la pantalla de música; si no, cambiar `trend_arrow` por texto (p. ej. `+`/`-`/`=`).
+- Correr la prueba de pantalla apagada en el teléfono real y decidir opción 1 (extender web) u opción 2 (núcleo nativo Kotlin + motor JS).
+- Reenvío de notificaciones del teléfono (no existe en ninguna variante); capturar con HCI snoop cómo lo hace Nothing X.
 - Probar `storage.py sync` contra una tabla `catches` real en Supabase.
 - La carátula es una imagen estática: para que el clima se actualice hay que regenerarla y reinstalarla (`watchface_gen.py --push`), p. ej. con una tarea programada.
