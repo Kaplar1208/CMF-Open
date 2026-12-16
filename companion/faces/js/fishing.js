@@ -5,13 +5,13 @@
 //   y 35–165  libre para la hora del reloj (estilo 2 en x 80, y 40: los estilos 0, 1 y 4 son
 //             verticales en el Watch 3 Pro y tapan los datos)
 //   y 175–285 presión (valor, flecha, tendencia en palabras) | viento y temperatura
-//   y 304     barra táctica: VENTANA MAYOR/MENOR, PRÓX. VENTANA 45m o ACTIVIDAD · TÁCTICA
+//   y 304     barra táctica: VENTANA MAYOR/MENOR · TÁCTICA, PRÓX. VENTANA 45m o ACTIVIDAD · TÁCTICA
 //   y 345     luna y capturas de hoy · y 388 señuelo (24→18 px y "…" si no cabe)
 
 export const face = {
   id: 'fishing',
   name: 'Pesca',
-  version: '2.0.0',
+  version: '2.1.0',
   author: 'CMF Companion',
   description: 'Presión y su tendencia, viento, temperatura, actividad y táctica sugerida, ventana solunar, luna, capturas de hoy y señuelo.',
   tags: ['live', 'fishing', 'weather'],
@@ -133,7 +133,7 @@ function row(ctx, cx, y, parts) {
 }
 
 function pill(ctx, cx, y, text, bg, fg) {
-  ctx.font = 'bold 20px sans-serif'
+  text = fitFont(ctx, text, safeWidth(y) - 56, 20, 14)
   const w = ctx.measureText(text).width + 28
   const h = 32
   ctx.beginPath()
@@ -234,7 +234,8 @@ export default function draw(ctx, env) {
   // Barra táctica (y 304): la ventana solunar manda; si no, actividad · táctica.
   const barY = 304
   if (sol && (sol.state === 'major' || sol.state === 'minor')) {
-    pill(ctx, C, barY, sol.label, sol.state === 'major' ? '#4ade80' : '#a3e635', '#052e16')
+    // Dentro de la ventana: el aviso y la táctica del momento.
+    pill(ctx, C, barY, t ? `${sol.label} · ${t.tactic}` : sol.label, sol.state === 'major' ? '#4ade80' : '#a3e635', '#052e16')
   } else if (sol && sol.state === 'soon') {
     ctx.fillStyle = '#facc15'
     ctx.fillText(fitFont(ctx, sol.label, safeWidth(barY) - 40, 20, 16), C, barY)

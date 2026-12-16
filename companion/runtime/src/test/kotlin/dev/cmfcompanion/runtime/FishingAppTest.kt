@@ -35,6 +35,11 @@ class FishingAppTest {
         }
     }
 
+    /** La línea 2 depende de la hora real (ventana solunar): la llevamos a la forma base. */
+    private fun noWindow(s: String?): String? = s
+        ?.replace(Regex(""" \| PRÓX \d+m$"""), "")
+        ?.replace(Regex("""\| VENTANA (MAYOR|MENOR).*$"""), "| 1013 hPa↑ | 13 km/h")
+
     private suspend fun until(cond: () -> Boolean) = withTimeout(5000) { while (!cond()) delay(10) }
 
     private val settings = mapOf(
@@ -54,14 +59,14 @@ class FishingAppTest {
         val host = AppHost(source, screen, storage, http = net, savedSettings = settings, log = log.fn)
         host.start()
         until { screen.calls.any { it.startsWith("ticker") } }
-        assertEquals("status Jig | 0 | 1013 hPa↑ | 13 km/h", screen.last("status"))
+        assertEquals("status Jig | 0 | 1013 hPa↑ | 13 km/h", noWindow(screen.last("status")))
         assertEquals("ticker 1013 hPa↑ S 21", screen.last("ticker"))
 
         host.press("next")
         host.press("play")
         until { screen.calls.any { it.startsWith("card") } && net.posts.isNotEmpty() }
         assertEquals("card Captura #1 | Captura #1 guardada (Crankbait)", screen.last("card"))
-        until { screen.last("status") == "status Crankbait | 1 | 1013 hPa↑ | 13 km/h" }
+        until { noWindow(screen.last("status"))?.startsWith("status Crankbait | 1 | ") == true }
 
         // Supabase was down: the catch waits, unsynced, with its weather.
         val saved = Json.parseToJsonElement(storage.data["fishing"]!!["catches"]!!) as JsonArray

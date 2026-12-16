@@ -12,7 +12,7 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.1.0',
+  version: '1.2.0',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
@@ -400,18 +400,23 @@ async function locate(watch) {
 }
 const catches = (watch) => watch.storage.get('catches', [])
 
-export function lines(lure, today, w, placeSet = true) {
+export function lines(lure, today, w, placeSet = true, sol = null, tac = null) {
   const suffix = ` | ${today}`
   const l1 = fit(`${fit(lure, MUSIC_MAX - enc.encode(suffix).length)}${suffix}`, MUSIC_MAX)
   let l2
   if (w) l2 = `${Math.round(w.pressure_hpa)} hPa${w.trend_arrow || '→'} | ${Math.round(w.wind_kmh)} km/h`
   else l2 = placeSet ? 'Clima sin datos' : 'Configura lat/lon'
+  // Ventana solunar: dentro, el aviso y la táctica del momento; cerca, la cuenta corta.
+  if (sol && (sol.state === 'major' || sol.state === 'minor')) l2 = tac ? `${sol.label} · ${tac.tactic}` : sol.label
+  else if (sol && sol.state === 'soon') l2 = `${l2} | PRÓX ${sol.minutes}m`
   return [l1, fit(l2, MUSIC_MAX)]
 }
 
 async function render(watch) {
   const today = countToday(catches(watch))
-  const [l1, l2] = lines(lures[idx], today, weather, hasPlace(watch))
+  const sol = solunarStatus(currentSolunar(watch))
+  const tac = tactics(weather)
+  const [l1, l2] = lines(lures[idx], today, weather, hasPlace(watch), sol, tac)
   // Datos para la carátula de pesca (companion/faces/js/fishing.js). Solo existe en CMF Companion.
   if (typeof watch.publish === 'function') {
     watch.publish('state', {
@@ -420,8 +425,8 @@ async function render(watch) {
       weather,
       placeSet: hasPlace(watch),
       auto: useAuto(watch) && !!autoPlace,
-      tactics: tactics(weather),
-      solunar: solunarStatus(currentSolunar(watch)),
+      tactics: tac,
+      solunar: sol,
     })
   }
   await watch.status(l1, l2)
