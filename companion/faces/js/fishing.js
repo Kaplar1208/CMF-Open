@@ -1,18 +1,19 @@
 // Carátula de pesca para CMF Companion. Dibuja lo que publica la app de pesca
 // (companion/apps/fishing.js) con watch.publish('state', …): clima, capturas de hoy y señuelo.
 // El teléfono la vuelve a dibujar y a subir cuando esos datos cambian.
-// La franja de arriba (y≈60–170) queda libre: ahí pinta el reloj su propia hora y fecha (estilo 4,
-// el más compacto; los estilos 0–3 son mucho más grandes y tapan los datos).
+// La franja de arriba (y<200) queda libre: ahí pinta el reloj su propia hora. Probado en un
+// Watch 3 Pro: el estilo 2 en x 80, y 85 es el que mejor queda (el 3 en x 80, y 30 también sirve);
+// los estilos 0, 1 y 4 son verticales y tapan los datos en cualquier posición.
 
 export const face = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.1.0',
+  version: '1.2.0',
   author: 'CMF Companion',
   description: 'Presión y su tendencia, viento, temperatura, luna, capturas de hoy y el señuelo actual.',
   tags: ['live', 'fishing', 'weather'],
   live: 'Clima y capturas de la app de pesca',
-  clock: { style: 4, x: 166, y: 92, color: '#ffffff' },
+  clock: { style: 2, x: 80, y: 85, color: '#ffffff' },
   settings: [
     { key: 'accent', label: 'Color de etiquetas', type: 'color', default: '#22d3ee' },
     { key: 'warm', label: 'Color de valores', type: 'color', default: '#facc15' },
