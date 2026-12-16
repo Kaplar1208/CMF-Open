@@ -53,6 +53,8 @@ class AppHost(
     /** Called once the app has stopped, whether by [stop] or by `watch.exit()`. */
     private val onStopped: () -> Unit = {},
     private val callTimeoutMs: Long = CALL_TIMEOUT_MS,
+    /** `watch.publish(key, value)`: (app id, key, JSON or "" to remove). */
+    private val publish: (appId: String, key: String, json: String) -> Unit = { _, _, _ -> },
 ) {
     lateinit var manifest: AppManifest
         private set
@@ -209,6 +211,7 @@ class AppHost(
                 DateFormat.format((a.getOrNull(0) as? Number)?.toDouble() ?: Double.NaN, a.str(1), a.str(2), a.str(3))
             }
             function("storageSet") { a -> storage.put(manifest.id, a.str(0), a.str(1)); null }
+            function("publish") { a -> publish(manifest.id, a.str(0), a.str(1)); null }
             function("exit") { _ ->
                 log("info", "${appName()}: exit()")
                 scope.launch { stop() }
@@ -268,9 +271,11 @@ class AppHost(
         const val CALL_TIMEOUT_MS = 120_000L
         const val MEMORY_LIMIT = 64L * 1024 * 1024
 
-        val PRELUDE: String by lazy {
-            AppHost::class.java.getResourceAsStream("/cmf/prelude.js")!!.use { String(it.readBytes(), Charsets.UTF_8) }
-        }
+        internal fun resource(name: String): String =
+            AppHost::class.java.getResourceAsStream("/cmf/$name")!!.use { String(it.readBytes(), Charsets.UTF_8) }
+
+        /** locale.js (Intl, toLocale*) and then prelude.js (watch, timers, fetch…). */
+        val PRELUDE: String by lazy { resource("locale.js") + "\n" + resource("prelude.js") }
 
         private fun Array<Any?>.str(i: Int): String = getOrNull(i)?.toString() ?: ""
 
@@ -304,7 +309,7 @@ class AppHost(
                     try {
                         js.memoryLimit = MEMORY_LIMIT
                         js.define("__host") {
-                            for (name in listOf("log", "handlerError", "storageSet", "exit")) function(name) { _ -> null }
+                            for (name in listOf("log", "handlerError", "storageSet", "publish", "exit")) function(name) { _ -> null }
                             function("zoneOk") { a -> DateFormat.zoneOk(a.str(0)) }
                             function("zone") { _ -> DateFormat.zone() }
                             function("fmtDate") { a ->

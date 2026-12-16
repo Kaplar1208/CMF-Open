@@ -46,6 +46,23 @@ class AppHostTest {
     }
 
     @Test
+    fun publishGoesToTheDataHub() = runBlocking {
+        val hub = dev.cmfcompanion.runtime.face.DataHub()
+        val host = AppHost(
+            app("tickInterval: null", """
+                export default {
+                  start(w) { w.publish('state', { n: 1, s: 'ñ' }); w.publish('gone', 1); w.publish('gone', undefined) },
+                }
+            """),
+            FakeScreen(), MemStorage(), publish = hub::put,
+        )
+        host.start()
+        until { hub.version.value >= 3 }
+        host.stop()
+        assertEquals("""{"test-app":{"state":{"n":1,"s":"ñ"}}}""", hub.snapshot().toString())
+    }
+
+    @Test
     fun handlerErrorsDoNotKillTheApp() = runBlocking {
         val screen = FakeScreen()
         val log = LogSink()

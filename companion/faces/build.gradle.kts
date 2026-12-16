@@ -20,5 +20,8 @@ kotlin {
 }
 
 dependencies {
+    api(project(":runtime"))
+    api(project(":core"))
+    implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlin.test)
 }

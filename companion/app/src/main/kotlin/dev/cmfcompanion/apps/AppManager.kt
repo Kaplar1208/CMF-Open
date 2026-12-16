@@ -2,6 +2,7 @@ package dev.cmfcompanion.apps
 
 import android.content.Context
 import dev.cmfcompanion.core.Session
+import dev.cmfcompanion.faces.FaceManager
 import dev.cmfcompanion.runtime.AppHost
 import dev.cmfcompanion.runtime.SessionScreen
 import dev.cmfcompanion.runtime.UrlConnectionHttp
@@ -75,6 +76,7 @@ object AppManager {
             savedSettings = repo.settings(id),
             log = { level, text -> onLog(level, text) },
             onStopped = { scope.launch { onStopped(h) } },
+            publish = { app, key, json -> FaceManager.data.put(app, key, json) },
         )
         h.start()
         host = h

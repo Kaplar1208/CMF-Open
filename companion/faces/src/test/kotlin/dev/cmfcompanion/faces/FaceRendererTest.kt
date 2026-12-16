@@ -5,7 +5,8 @@ import kotlin.test.assertEquals
 
 class FaceRendererTest {
     @Test
-    fun watchScreenSize() {
-        assertEquals(466, FaceRenderer().size)
+    fun watchSizes() {
+        assertEquals(466, FaceRenderer.SIZE)
+        assertEquals(270, FaceRenderer.THUMB)
     }
 }

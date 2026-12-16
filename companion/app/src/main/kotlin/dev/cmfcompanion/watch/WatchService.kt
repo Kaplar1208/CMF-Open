@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import dev.cmfcompanion.MainActivity
 import dev.cmfcompanion.R
 import dev.cmfcompanion.apps.AppManager
+import dev.cmfcompanion.faces.FaceManager
 import dev.cmfcompanion.ble.BleTransport
 import dev.cmfcompanion.core.AuthError
 import dev.cmfcompanion.core.Session
@@ -72,6 +73,7 @@ class WatchService : Service() {
         WatchHub.update { it.copy(probe = probe.snapshot()) }
         WatchHub.log("service created (restarts ${probe.snapshot().restarts})")
         AppManager.init(this)
+        FaceManager.init(this)
         scope.launch { AppManager.restore() }
     }
 
@@ -159,6 +161,7 @@ class WatchService : Service() {
             } finally {
                 session = null
                 AppManager.attach(null)
+                FaceManager.attach(null)
                 t.close()
             }
             val wait = backoff.next()
@@ -174,6 +177,7 @@ class WatchService : Service() {
         refreshBattery(s)
         // A running app gets the screen back; otherwise the probe shows its counters.
         AppManager.attach(s)
+        FaceManager.attach(s)
         if (!AppManager.isRunning) pushStatus(s, "conectado")
     }
 

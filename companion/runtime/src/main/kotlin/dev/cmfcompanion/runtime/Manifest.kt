@@ -13,7 +13,7 @@ import kotlinx.serialization.json.doubleOrNull
 /** Button names an app may describe in `manifest.buttons` (web/src/lib/apps/manifest.ts). */
 val BUTTONS = setOf("play", "pause", "next", "prev", "vol_up", "vol_down", "find_phone")
 
-enum class SettingType { TEXT, NUMBER, TEXTAREA, BOOLEAN }
+enum class SettingType { TEXT, NUMBER, TEXTAREA, BOOLEAN, COLOR }
 
 data class SettingSpec(
     val key: String,
@@ -56,6 +56,7 @@ data class AppManifest(
         fun defaultOf(s: SettingSpec): JsonElement = s.default?.takeIf { it !is JsonNull } ?: when (s.type) {
             SettingType.NUMBER -> JsonPrimitive(0)
             SettingType.BOOLEAN -> JsonPrimitive(false)
+            SettingType.COLOR -> JsonPrimitive("#ffffff")
             else -> JsonPrimitive("")
         }
 
@@ -97,25 +98,7 @@ data class AppManifest(
                 else k to ((v as? JsonPrimitive)?.contentOrNull ?: "")
             }?.toMap() ?: emptyMap()
 
-            val settings = mutableListOf<SettingSpec>()
-            (root["settings"] as? JsonArray)?.forEachIndexed { i, el ->
-                val o = el as? JsonObject
-                val key = (o?.get("key") as? JsonPrimitive)?.contentOrNull
-                val type = (o?.get("type") as? JsonPrimitive)?.contentOrNull?.let { t ->
-                    SettingType.entries.firstOrNull { it.name.equals(t, ignoreCase = true) }
-                }
-                if (o == null || key.isNullOrBlank() || type == null) {
-                    errors += "manifest.settings[$i] needs key and type (text|number|textarea|boolean)"
-                } else {
-                    settings += SettingSpec(
-                        key = key,
-                        label = (o["label"] as? JsonPrimitive)?.contentOrNull ?: key,
-                        type = type,
-                        default = o["default"],
-                        help = (o["help"] as? JsonPrimitive)?.contentOrNull,
-                    )
-                }
-            }
+            val settings = parseSettings(root["settings"] as? JsonArray, "manifest", errors)
 
             val permissions = (root["permissions"] as? JsonArray)?.mapNotNull {
                 val p = (it as? JsonPrimitive)?.contentOrNull
@@ -140,3 +123,27 @@ data class AppManifest(
 }
 
 class ManifestException(val problems: List<String>) : Exception(problems.joinToString("; "))
+
+/** The settings array shared by app and face manifests. */
+internal fun parseSettings(arr: JsonArray?, prefix: String, errors: MutableList<String>): List<SettingSpec> {
+    val settings = mutableListOf<SettingSpec>()
+    arr?.forEachIndexed { i, el ->
+        val o = el as? JsonObject
+        val key = (o?.get("key") as? JsonPrimitive)?.contentOrNull
+        val type = (o?.get("type") as? JsonPrimitive)?.contentOrNull?.let { t ->
+            SettingType.entries.firstOrNull { it.name.equals(t, ignoreCase = true) }
+        }
+        if (o == null || key.isNullOrBlank() || type == null) {
+            errors += "$prefix.settings[$i] needs key and type (text|number|textarea|boolean|color)"
+        } else {
+            settings += SettingSpec(
+                key = key,
+                label = (o["label"] as? JsonPrimitive)?.contentOrNull ?: key,
+                type = type,
+                default = o["default"],
+                help = (o["help"] as? JsonPrimitive)?.contentOrNull,
+            )
+        }
+    }
+    return settings
+}

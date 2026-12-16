@@ -192,7 +192,12 @@ export function lines(lure, today, w, placeSet = true) {
 }
 
 async function render(watch) {
-  const [l1, l2] = lines(lures[idx], countToday(catches(watch)), weather, hasPlace(watch))
+  const today = countToday(catches(watch))
+  const [l1, l2] = lines(lures[idx], today, weather, hasPlace(watch))
+  // Datos para la carátula de pesca (companion/faces/js/fishing.js). Solo existe en CMF Companion.
+  if (typeof watch.publish === 'function') {
+    watch.publish('state', { lure: lures[idx], today, weather, placeSet: hasPlace(watch) })
+  }
   await watch.status(l1, l2)
   if (weather) {
     await watch.ticker(`${Math.round(weather.pressure_hpa)} hPa${weather.trend_arrow} ${weather.wind_cardinal}`, weather.temp_c)

@@ -53,7 +53,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
-/** Bottom tabs: the watch link and the JS apps. */
+/** Bottom tabs: the watch link, the JS apps and the watch faces. */
 @Composable
 fun CompanionRoot(actions: WatchActions, batteryExempt: () -> Boolean, pickScript: ((String) -> Unit) -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
@@ -62,11 +62,16 @@ fun CompanionRoot(actions: WatchActions, batteryExempt: () -> Boolean, pickScrip
             NavigationBar {
                 NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Text("⌚") }, label = { Text("Reloj") })
                 NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Text("▦") }, label = { Text("Apps") })
+                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Text("◐") }, label = { Text("Carátulas") })
             }
         },
     ) { pad ->
         Surface(Modifier.fillMaxSize().padding(pad)) {
-            if (tab == 0) WatchScreen(actions, batteryExempt) else AppsScreen(pickScript)
+            when (tab) {
+                0 -> WatchScreen(actions, batteryExempt)
+                1 -> AppsScreen(pickScript)
+                else -> FacesScreen(pickScript)
+            }
         }
     }
 }
@@ -142,11 +147,11 @@ private fun RunningCard(name: String?, errors: Int, lastError: String?, onStop: 
 }
 
 @Composable
-private fun InstallCard(onUrl: (String) -> Unit, onFile: () -> Unit) {
+internal fun InstallCard(onUrl: (String) -> Unit, onFile: () -> Unit, title: String = "Instalar una app (.js)") {
     var url by remember { mutableStateOf("") }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Instalar una app (.js)", style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
                 value = url, onValueChange = { url = it }, singleLine = true, label = { Text("URL") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
@@ -287,7 +292,7 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
     }
 }
 
-private fun text(v: JsonElement?): String {
+internal fun text(v: JsonElement?): String {
     val p = v as? JsonPrimitive ?: return ""
     p.booleanOrNull?.let { return it.toString() }
     return p.contentOrNull ?: ""

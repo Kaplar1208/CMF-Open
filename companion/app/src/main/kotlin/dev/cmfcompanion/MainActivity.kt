@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         store = WatchStore(this)
         AppManager.init(this)
+        dev.cmfcompanion.faces.FaceManager.init(this)
         WatchHub.update { it.copy(address = store.address, name = store.name) }
         requestRuntimePermissions()
         if (store.enabled && store.address != null && hasConnectPermission()) WatchService.start(this)
