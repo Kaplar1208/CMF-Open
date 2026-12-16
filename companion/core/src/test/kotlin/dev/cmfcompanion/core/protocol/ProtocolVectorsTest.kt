@@ -123,6 +123,16 @@ class ProtocolVectorsTest {
     }
 
     @Test
+    fun acceptsAnEncryptedAckWithoutCrc() {
+        val body = Crypto.aesEncrypt(key, ByteArray(0)) // one padding block, no CRC inside
+        val header = Bytes.concat(Bytes.bytesOf(0xf5, 0, body.size, 0x00, 0x65, 0, 1, 0, 1, 0, 3))
+        val dec = FrameDecoder().apply { key = this@ProtocolVectorsTest.key }
+        val msg = dec.feed(Bytes.concat(header, body)).single()
+        assertEquals(Ops.APP_NOTIFICATION_ACK, msg.op)
+        assertEquals(0, msg.payload.size)
+    }
+
+    @Test
     fun decodesWatch3ProMusicButtons() {
         assertEquals("play", MusicButtons.decode(Bytes.bytesOf(1, 0)))
         assertEquals("prev", MusicButtons.decode(Bytes.bytesOf(2, 0)))

@@ -133,6 +133,9 @@ class FrameDecoder(private val plaintextCrcOnWire: Boolean = false) {
         } else if (!plaintextCrcOnWire) {
             return body
         }
+        // Seen on a Watch 3 Pro: an APP_NOTIFICATION_ACK decrypts to fewer than 4 bytes, so it
+        // carries no CRC. Deliver it as is rather than drop it.
+        if (encrypted && body.size < 4) return body
         if (body.size < 4) throw FrameError("chunk shorter than its CRC")
         val piece = body.copyOf(body.size - 4)
         if (!Crypto.crc32le(piece).contentEquals(body.copyOfRange(body.size - 4, body.size))) {

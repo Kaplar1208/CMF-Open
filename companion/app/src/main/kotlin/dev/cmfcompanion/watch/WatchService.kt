@@ -21,6 +21,7 @@ import dev.cmfcompanion.R
 import dev.cmfcompanion.ble.BleTransport
 import dev.cmfcompanion.core.AuthError
 import dev.cmfcompanion.core.Session
+import dev.cmfcompanion.core.toHex
 import dev.cmfcompanion.core.protocol.Message
 import dev.cmfcompanion.core.protocol.MusicButtons
 import dev.cmfcompanion.core.protocol.Ops
@@ -186,7 +187,14 @@ class WatchService : Service() {
                 }
             }
             Ops.FIND_PHONE -> WatchHub.log("watch asked to find the phone")
-            else -> WatchHub.log("unhandled ${msg.op}")
+            // The watch volunteers its battery right after TIME, before any request.
+            Ops.BATTERY -> {
+                val b = Payloads.parseBattery(msg.payload)
+                WatchHub.update { it.copy(battery = b.level) }
+                updateNotification()
+            }
+            in QUIET -> Unit
+            else -> WatchHub.log("unhandled ${msg.op} ${msg.payload.size}B ${msg.payload.copyOf(minOf(32, msg.payload.size)).toHex()}")
         }
     }
 
@@ -280,6 +288,9 @@ class WatchService : Service() {
         private const val PAUSE_MS = 75_000L
         private const val BATTERY_EVERY_TICKS = 20
         private const val DIRECT_ATTEMPTS = 3
+
+        /** Acknowledgements of what we sent; nothing to do with them. */
+        private val QUIET = setOf(Ops.MUSIC_INFO_ACK, Ops.APP_NOTIFICATION_ACK, Ops.CONTACTS_ACK, Ops.FIND_WATCH_ACK)
 
         fun start(context: Context, action: String? = null) {
             ContextCompat.startForegroundService(
