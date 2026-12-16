@@ -61,7 +61,6 @@ class FishingAppTest {
         host.start()
         until { screen.calls.any { it.startsWith("ticker") } }
         assertEquals("status Crankbait | 0 | 1013 hPa↑ | 13 km/h", noWindow(screen.last("status")))
-        assertEquals("menu 2", screen.last("menu"))
         assertEquals(SettingType.LIST, host.manifest.settings.first { it.key == "lures" }.type)
         assertEquals("ticker 1013 hPa↑ S 21", screen.last("ticker"))
 
@@ -80,6 +79,7 @@ class FishingAppTest {
         assertEquals("Crankbait", title)
         assertTrue(detail.matches(Regex("""\d\d/\d\d \d\d:\d\d · 1013\.2 hPa · 21\.4°C( · ventana (mayor|menor))? · sin subir""")), detail)
         assertEquals("1013.2", c["pressure_hpa"].toString())
+        assertTrue(screen.calls.none { it.startsWith("menu") })
         assertTrue(c["moon_phase"]!!.jsonPrimitive.content.matches(Regex("""\p{L}+ \d+%""")))
         assertTrue(c["timestamp"]!!.jsonPrimitive.content.matches(Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d""")))
 
@@ -94,6 +94,13 @@ class FishingAppTest {
         val body = Json.parseToJsonElement(post.body!!) as JsonArray
         assertEquals(2, body.size)
         assertTrue(body.all { "synced" !in (it as JsonObject) })
+        // next/prev change the lure on the watch; it is kept in storage across restarts.
+        val again = AppHost(source, screen, storage, http = net, savedSettings = settings, log = log.fn)
+        again.start()
+        again.press("next")
+        until { noWindow(screen.last("status"))?.startsWith("status Jig | 2 | ") == true }
+        assertEquals("0", storage.data["fishing"]!!["lure"])
+        again.stop()
         val after = Json.parseToJsonElement(storage.data["fishing"]!!["catches"]!!) as JsonArray
         assertTrue(after.all { (it as JsonObject)["synced"]!!.jsonPrimitive.boolean })
         assertEquals(emptyList(), log.errors())

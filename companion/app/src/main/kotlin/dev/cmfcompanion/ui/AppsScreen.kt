@@ -205,6 +205,10 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
         mutableStateMapOf<String, String>().apply {
             val saved = repo.settings(m.id)
             m.settings.forEach { s -> put(s.key, text(m.resolveSettings(saved)[s.key])) }
+            // The current item of a list may also change on the watch (the app keeps it in its
+            // storage under the same key): show that one.
+            val stored = repo.loadAll(m.id)
+            m.settings.mapNotNull { it.select }.forEach { k -> stored[k]?.toDoubleOrNull()?.let { put(k, it.toInt().toString()) } }
         }
     }
 
@@ -219,9 +223,19 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
         }
     }
 
-    fun saveAndStart() {
+    /** Settings, plus each list's current item into the app's storage (where the app reads it). */
+    fun save() {
         repo.saveSettings(m.id, collect())
+        m.settings.mapNotNull { it.select }.forEach { k ->
+            values[k]?.toDoubleOrNull()?.let { repo.put(m.id, k, it.toInt().toString()) }
+        }
+    }
+
+    fun saveAndStart() {
         scope.launch {
+            // Stop first: a running app would write its own copy of the storage back.
+            if (running) AppManager.stop()
+            save()
             message = try {
                 AppManager.start(m.id)
                 if (running) "Reiniciada con los ajustes nuevos" else "En el reloj"
@@ -278,7 +292,7 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
                         // Choosing the current item applies at once: it is the quick action.
                         onSelect = { i ->
                             values[s.select!!] = i.toString()
-                            if (running) saveAndStart() else repo.saveSettings(m.id, collect())
+                            if (running) saveAndStart() else save()
                         },
                     )
                     SettingType.BOOLEAN -> Row(verticalAlignment = Alignment.CenterVertically) {

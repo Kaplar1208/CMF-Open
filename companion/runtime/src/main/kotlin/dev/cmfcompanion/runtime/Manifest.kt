@@ -16,7 +16,9 @@ val BUTTONS = setOf("play", "pause", "next", "prev", "vol_up", "vol_down", "find
 /**
  * `list` is our extension: a text with one item per line that the phone edits as a list (add,
  * rename, delete, reorder). With `select: '<key>'` the phone also marks one item as current and
- * saves its index in that other (number) setting, which the form then hides.
+ * saves its index in that other (number) setting, which the form then hides. The phone also
+ * writes the index to the app's storage under the same key, so the app can change it too
+ * (e.g. with buttons) and both sides show the same current item.
  */
 enum class SettingType { TEXT, NUMBER, TEXTAREA, BOOLEAN, COLOR, LIST }
 

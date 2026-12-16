@@ -12,14 +12,14 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.4.1',
+  version: '1.5.0',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
   tickInterval: 60,
   permissions: ['network', 'location'],
   tags: ['outdoors'],
-  buttons: { play: 'Registrar captura', pause: 'Registrar captura' },
+  buttons: { next: 'Señuelo siguiente', prev: 'Señuelo anterior', play: 'Registrar captura', pause: 'Registrar captura' },
   // Extensión de CMF Companion: el teléfono lista las capturas y deja borrar cada una.
   records: [{
     key: 'catches',
@@ -38,7 +38,6 @@ export const manifest = {
       default: 'Senko Negro/Rojo (Texas)\nSenko Verde (Wacky)\nJig\nCrankbait',
     },
     { key: 'lure', label: 'Señuelo actual', type: 'number', default: 0 },
-    { key: 'lureMenu', label: 'Señuelos en Contactos del reloj', type: 'boolean', default: true, help: 'Reemplaza la lista de contactos del reloj mientras la app corre' },
     { key: 'stayPut', label: 'Modo fijo en el spot', type: 'boolean', default: false, help: 'La táctica dice cómo trabajar el agua, no a qué orilla ir' },
     { key: 'autoLocation', label: 'Ubicación automática', type: 'boolean', default: true, help: 'El clima del sitio donde está el teléfono' },
     { key: 'lat', label: 'Latitud', type: 'number', default: 0, help: 'Si no hay ubicación automática; en grados (p. ej. 19.43)' },
@@ -420,16 +419,6 @@ async function locate(watch) {
 }
 const catches = (watch) => watch.storage.get('catches', [])
 
-/** Filas para Contactos: los señuelos (el actual con ▶) y cuántas capturas lleva hoy cada uno. */
-export function lureRows(list, current, all, ms = Date.now()) {
-  const day = isoLocal(ms).slice(0, 10)
-  const today = all.filter((c) => String(c.timestamp || '').slice(0, 10) === day)
-  return list.slice(0, 20).map((name, i) => {
-    const n = today.filter((c) => c.lure === name).length
-    return [fit(`${i === current ? '▶ ' : ''}${name}`, 32), n ? `${n} cap. hoy` : '']
-  })
-}
-
 export function lines(lure, today, w, placeSet = true, sol = null, tac = null) {
   const suffix = ` | ${today}`
   const l1 = fit(`${fit(lure, MUSIC_MAX - enc.encode(suffix).length)}${suffix}`, MUSIC_MAX)
@@ -460,7 +449,6 @@ async function render(watch) {
     })
   }
   await watch.status(l1, l2)
-  if (watch.settings.lureMenu !== false) await watch.menu(lureRows(lures, idx, catches(watch)))
   if (weather) {
     await watch.ticker(`${Math.round(weather.pressure_hpa)} hPa${weather.trend_arrow} ${weather.wind_cardinal}`, weather.temp_c)
   }
@@ -518,8 +506,9 @@ export default {
       .map((s) => s.trim())
       .filter(Boolean)
     if (!lures.length) lures = ['Señuelo']
-    // El señuelo actual se elige en el teléfono (ajuste `lure`, lo marca el editor de la lista).
-    idx = Math.min(Math.max(0, Math.trunc(num(watch.settings.lure))), lures.length - 1)
+    // El señuelo actual: se cambia con anterior/siguiente en el reloj o se marca en el teléfono.
+    // Vive en watch.storage.lure (el teléfono lo escribe ahí al marcarlo); el ajuste es el inicial.
+    idx = Math.min(Math.max(0, Math.trunc(num(watch.storage.get('lure', watch.settings.lure)))), lures.length - 1)
     autoPlace = watch.storage.get('autoPlace', null)
     const cached = watch.storage.get('weather', null)
     weather = cached ? { ...cached, stale: true } : null
@@ -529,7 +518,11 @@ export default {
   },
 
   async onButton(watch, button) {
-    if (button === 'play' || button === 'pause') {
+    if (button === 'next' || button === 'prev') {
+      idx = (idx + (button === 'next' ? 1 : lures.length - 1)) % lures.length
+      watch.storage.set('lure', idx)
+      await render(watch)
+    } else if (button === 'play' || button === 'pause') {
       const [lat, lon] = place(watch)
       const c = { ...makeCatch(lures[idx], lat, lon, weather), ...catchSolunar(currentSolunar(watch)) }
       const all = catches(watch)
