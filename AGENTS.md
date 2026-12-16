@@ -52,12 +52,12 @@ Fase 3 en la rama `companion/phase3` (2026-12-16), sin probar aún en hardware:
 - `app`: `apps/AppRepository` (apps del APK en `assets/apps`, copiadas al compilar desde `web/public/apps`, `companion/apps` y `alive-test.js`; apps instaladas en `filesDir/apps`; ajustes en prefs `app_settings`; `watch.storage` en prefs `appdata_<id>`; manifests cacheados por hash). `apps/AppManager` lleva una app activa: se restaura al reiniciar el servicio, recibe los botones y, cuando hay app, la sonda deja la pantalla de música. UI: pestañas Reloj/Apps, ajustes generados desde `manifest.settings`, e instalación desde URL o archivo.
 - App de pesca en JS: `companion/apps/fishing.js`. Es un port de `custom/fishing`: lat/lon, señuelos y Supabase son ajustes de la app (lat/lon por defecto 0, sin coordenadas reales en el repo). Las capturas van a `watch.storage` y se reintentan en cada tick. El ticker del clima muestra la presión y el rumbo del viento.
 - APK: `/sdcard/Download/cmf-companion-fase3.apk`.
+- Probado en hardware (2026-12-16, 00:31): la app de pesca arranca, trae el clima (WEATHER_SET), next/prev cambian de señuelo, play guarda la captura con clima y luna y envía la tarjeta. La fuente del reloj muestra bien ↑↓→ en la pantalla de música (confirmado por el usuario). Hex de los opcodes espontáneos: `A06B` = 32 B con "es" (idioma del reloj; también llega a medianoche), `A06A` y `A090` = 1 B `5a`, `A056` = 34 B `0101 40 00…3f00…`. Tras `A06B` llega un frame que no descifra ("AES decryption failed"), aún sin explicar.
 
 Otros hallazgos del análisis: `stretch.js`, `journal.js` y `bpm.js` llaman `watch.notify`/`watch.vibrate`, que no existen en el SDK; el login del TS (`POLL + "CMF App Store"`) y el de Python (`0xA5 + "CMF Watch 3 Pro"`) difieren; 13 carátulas usan `Math.random` en vez de `env.random`.
 
 ## Pendientes
 - Confirmar en hardware el mapeo de botones de música (`uv run cmfkit listen`); cmfkit lo marca como no confirmado. Si difiere, sobreescribir `button_map` en `FishingApp`.
-- Confirmar que la fuente del reloj muestra ↑↓→ en la pantalla de música; si no, cambiar `trend_arrow` por texto (p. ej. `+`/`-`/`=`).
 - Correr la prueba de pantalla apagada en el teléfono real y decidir opción 1 (extender web) u opción 2 (núcleo nativo Kotlin + motor JS).
 - Reenvío de notificaciones del teléfono (no existe en ninguna variante); capturar con HCI snoop cómo lo hace Nothing X.
 - Probar `storage.py sync` contra una tabla `catches` real en Supabase.
