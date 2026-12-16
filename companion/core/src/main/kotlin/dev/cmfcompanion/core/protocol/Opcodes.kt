@@ -1,0 +1,84 @@
+package dev.cmfcompanion.core.protocol
+
+/** A command-channel opcode (cmd1, cmd2). Port of opcodes.ts. */
+data class Op(val cmd1: Int, val cmd2: Int) {
+    val key: String get() = "%04X:%04X".format(cmd1, cmd2)
+
+    override fun toString(): String = Ops.nameOf(this)
+}
+
+object Ops {
+    val TIME = Op(0xffff, 0x8004)
+    val FIRMWARE_VERSION_GET = Op(0xffff, 0x8006)
+    val FIRMWARE_VERSION_RET = Op(0xffff, 0x0006)
+    val SERIAL_NUMBER_GET = Op(0x00de, 0x0002)
+    val SERIAL_NUMBER_RET = Op(0x00de, 0x0001)
+    val BATTERY = Op(0x005c, 0x0001)
+
+    val AUTH_PAIR_REQUEST = Op(0xffff, 0x8047)
+    val AUTH_PAIR_REPLY = Op(0xffff, 0x0048)
+    val AUTH_PHONE_NAME = Op(0xffff, 0x8049)
+    val AUTH_WATCH_MAC = Op(0xffff, 0x0049)
+    val AUTH_NONCE_REQUEST = Op(0xffff, 0x804b)
+    val AUTH_NONCE_REPLY = Op(0xffff, 0x004c)
+    val AUTH_CONFIRM_REQUEST = Op(0xffff, 0x804d)
+    val AUTH_CONFIRM_REPLY = Op(0xffff, 0x0004)
+    val AUTH_FAILED = Op(0xffff, 0xa061)
+
+    val APP_NOTIFICATION = Op(0x0065, 0x0001)
+    val APP_NOTIFICATION_ACK = Op(0x0065, 0x0003)
+    val FIND_PHONE = Op(0x005b, 0x0001)
+    val FIND_WATCH = Op(0x005d, 0x0001)
+    val FIND_WATCH_ACK = Op(0x005d, 0x0003)
+
+    val MUSIC_INFO_SET = Op(0xffff, 0x905c)
+    val MUSIC_INFO_ACK = Op(0xffff, 0xa05c)
+    val MUSIC_BUTTON = Op(0xffff, 0xa05d)
+
+    val CONTACTS_SET = Op(0x00d5, 0x0001)
+    val CONTACTS_ACK = Op(0x00d5, 0x0003)
+    val WEATHER_SET = Op(0xffff, 0x906b)
+
+    val WF_INIT1_REQUEST = Op(0xffff, 0x8052)
+    val WF_INIT1_REPLY = Op(0xffff, 0x0052)
+    val WF_INIT2_PHOTO_REQUEST = Op(0xffff, 0x9063)
+    val WF_INIT2_PHOTO_REPLY = Op(0xffff, 0xa063)
+    val WF_INIT2_STRUCTURED_REQUEST = Op(0xffff, 0x9075)
+    val WF_INIT2_STRUCTURED_REPLY = Op(0xffff, 0xa075)
+    val WF_CHUNK_REQUEST = Op(0xffff, 0xa064)
+    val WF_CHUNK_WRITE = Op(0xffff, 0x9064)
+    val WF_FINISH_REQUEST = Op(0xffff, 0xa065)
+    val WF_FINISH_ACK = Op(0xffff, 0x9065)
+
+    val DIAL_COMMAND = Op(0xffff, 0x9055)
+    val DIAL_COMMAND_REPLY = Op(0xffff, 0xa055)
+
+    val FW_CHUNK_WRITE = Op(0xffff, 0x9042)
+    val AGPS_WRITE = Op(0xffff, 0x905f)
+
+    private val PLAINTEXT = setOf(AUTH_PAIR_REQUEST, AUTH_PAIR_REPLY, WF_CHUNK_WRITE, FW_CHUNK_WRITE, AGPS_WRITE)
+
+    fun isPlaintext(op: Op): Boolean = op in PLAINTEXT
+
+    private val NAMES: Map<Op, String> = mapOf(
+        TIME to "TIME", FIRMWARE_VERSION_GET to "FIRMWARE_VERSION_GET", FIRMWARE_VERSION_RET to "FIRMWARE_VERSION_RET",
+        SERIAL_NUMBER_GET to "SERIAL_NUMBER_GET", SERIAL_NUMBER_RET to "SERIAL_NUMBER_RET", BATTERY to "BATTERY",
+        AUTH_PAIR_REQUEST to "AUTH_PAIR_REQUEST", AUTH_PAIR_REPLY to "AUTH_PAIR_REPLY",
+        AUTH_PHONE_NAME to "AUTH_PHONE_NAME", AUTH_WATCH_MAC to "AUTH_WATCH_MAC",
+        AUTH_NONCE_REQUEST to "AUTH_NONCE_REQUEST", AUTH_NONCE_REPLY to "AUTH_NONCE_REPLY",
+        AUTH_CONFIRM_REQUEST to "AUTH_CONFIRM_REQUEST", AUTH_CONFIRM_REPLY to "AUTH_CONFIRM_REPLY",
+        AUTH_FAILED to "AUTH_FAILED", APP_NOTIFICATION to "APP_NOTIFICATION",
+        APP_NOTIFICATION_ACK to "APP_NOTIFICATION_ACK", FIND_PHONE to "FIND_PHONE", FIND_WATCH to "FIND_WATCH",
+        FIND_WATCH_ACK to "FIND_WATCH_ACK", MUSIC_INFO_SET to "MUSIC_INFO_SET", MUSIC_INFO_ACK to "MUSIC_INFO_ACK",
+        MUSIC_BUTTON to "MUSIC_BUTTON", CONTACTS_SET to "CONTACTS_SET", CONTACTS_ACK to "CONTACTS_ACK",
+        WEATHER_SET to "WEATHER_SET", WF_INIT1_REQUEST to "WF_INIT1_REQUEST", WF_INIT1_REPLY to "WF_INIT1_REPLY",
+        WF_INIT2_PHOTO_REQUEST to "WF_INIT2_PHOTO_REQUEST", WF_INIT2_PHOTO_REPLY to "WF_INIT2_PHOTO_REPLY",
+        WF_INIT2_STRUCTURED_REQUEST to "WF_INIT2_STRUCTURED_REQUEST",
+        WF_INIT2_STRUCTURED_REPLY to "WF_INIT2_STRUCTURED_REPLY", WF_CHUNK_REQUEST to "WF_CHUNK_REQUEST",
+        WF_CHUNK_WRITE to "WF_CHUNK_WRITE", WF_FINISH_REQUEST to "WF_FINISH_REQUEST", WF_FINISH_ACK to "WF_FINISH_ACK",
+        DIAL_COMMAND to "DIAL_COMMAND", DIAL_COMMAND_REPLY to "DIAL_COMMAND_REPLY", FW_CHUNK_WRITE to "FW_CHUNK_WRITE",
+        AGPS_WRITE to "AGPS_WRITE",
+    )
+
+    fun nameOf(op: Op): String = NAMES[op] ?: op.key
+}
