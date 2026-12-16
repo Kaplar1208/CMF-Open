@@ -1,0 +1,142 @@
+package dev.cmfcompanion.runtime
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+
+/** Button names an app may describe in `manifest.buttons` (web/src/lib/apps/manifest.ts). */
+val BUTTONS = setOf("play", "pause", "next", "prev", "vol_up", "vol_down", "find_phone")
+
+enum class SettingType { TEXT, NUMBER, TEXTAREA, BOOLEAN }
+
+data class SettingSpec(
+    val key: String,
+    val label: String,
+    val type: SettingType,
+    val default: JsonElement?,
+    val help: String?,
+)
+
+/**
+ * `export const manifest` of a cmfkit app. `tickSeconds` is null when ticks are off; an absent
+ * `tickInterval` means 1 s, as in the web worker.
+ */
+data class AppManifest(
+    val id: String,
+    val name: String,
+    val version: String,
+    val description: String,
+    val author: String?,
+    val icon: String?,
+    val tickSeconds: Double?,
+    val buttons: Map<String, String>,
+    val settings: List<SettingSpec>,
+    val permissions: Set<String>,
+    val tags: List<String>,
+    /** The manifest as JSON, to cache it without loading the app again. */
+    val raw: String,
+) {
+    /** Values for `watch.settings`: the saved value of each declared key, else its default. */
+    fun resolveSettings(saved: Map<String, JsonElement>): JsonObject = JsonObject(
+        settings.associate { s -> s.key to (saved[s.key]?.takeIf { it !is JsonNull } ?: defaultOf(s)) },
+    )
+
+    companion object {
+        private val ID = Regex("^[a-z0-9][a-z0-9-]{1,39}$")
+        private val SEMVER = Regex("^\\d+\\.\\d+\\.\\d+([-+].*)?$")
+        const val MIN_TICK_SECONDS = 0.25
+        const val MAX_SOURCE_BYTES = 512 * 1024
+
+        fun defaultOf(s: SettingSpec): JsonElement = s.default?.takeIf { it !is JsonNull } ?: when (s.type) {
+            SettingType.NUMBER -> JsonPrimitive(0)
+            SettingType.BOOLEAN -> JsonPrimitive(false)
+            else -> JsonPrimitive("")
+        }
+
+        /** Parses and validates the manifest JSON; throws [ManifestException] listing every problem. */
+        fun parse(json: String): AppManifest {
+            val root = try {
+                Json.parseToJsonElement(json)
+            } catch (e: Exception) {
+                throw ManifestException(listOf("manifest is not valid JSON: ${e.message}"))
+            }
+            if (root !is JsonObject) throw ManifestException(listOf("the app must `export const manifest = {...}`"))
+            val errors = mutableListOf<String>()
+            fun text(key: String, required: Boolean): String? {
+                val v = root[key]
+                val s = (v as? JsonPrimitive)?.takeIf { it.isString }?.content
+                if (s.isNullOrBlank()) {
+                    if (required) errors += "manifest.$key is required"
+                    return null
+                }
+                return s
+            }
+            val id = text("id", true)
+            if (id != null && !ID.matches(id)) errors += "manifest.id must match ${ID.pattern}"
+            val name = text("name", true)
+            val version = text("version", true)
+            if (version != null && !SEMVER.matches(version)) errors += "manifest.version must be semver (1.2.3)"
+            val description = text("description", true)
+
+            val tick: Double? = when (val t = root["tickInterval"]) {
+                null -> 1.0
+                is JsonNull -> null
+                is JsonPrimitive -> t.doubleOrNull?.let { if (it <= 0.0) null else maxOf(it, MIN_TICK_SECONDS) }
+                    ?: run { errors += "manifest.tickInterval must be a number or null"; null }
+                else -> { errors += "manifest.tickInterval must be a number or null"; null }
+            }
+
+            val buttons = (root["buttons"] as? JsonObject)?.mapNotNull { (k, v) ->
+                if (k !in BUTTONS) { errors += "manifest.buttons.$k is not a button"; null }
+                else k to ((v as? JsonPrimitive)?.contentOrNull ?: "")
+            }?.toMap() ?: emptyMap()
+
+            val settings = mutableListOf<SettingSpec>()
+            (root["settings"] as? JsonArray)?.forEachIndexed { i, el ->
+                val o = el as? JsonObject
+                val key = (o?.get("key") as? JsonPrimitive)?.contentOrNull
+                val type = (o?.get("type") as? JsonPrimitive)?.contentOrNull?.let { t ->
+                    SettingType.entries.firstOrNull { it.name.equals(t, ignoreCase = true) }
+                }
+                if (o == null || key.isNullOrBlank() || type == null) {
+                    errors += "manifest.settings[$i] needs key and type (text|number|textarea|boolean)"
+                } else {
+                    settings += SettingSpec(
+                        key = key,
+                        label = (o["label"] as? JsonPrimitive)?.contentOrNull ?: key,
+                        type = type,
+                        default = o["default"],
+                        help = (o["help"] as? JsonPrimitive)?.contentOrNull,
+                    )
+                }
+            }
+
+            val permissions = (root["permissions"] as? JsonArray)?.mapNotNull {
+                val p = (it as? JsonPrimitive)?.contentOrNull
+                if (p != "network") { errors += "manifest.permissions: unknown permission $p"; null } else p
+            }?.toSet() ?: emptySet()
+            val tags = (root["tags"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+
+            if (errors.isNotEmpty()) throw ManifestException(errors)
+            return AppManifest(
+                id = id!!, name = name!!, version = version!!, description = description!!,
+                author = text("author", false), icon = text("icon", false), tickSeconds = tick,
+                buttons = buttons, settings = settings, permissions = permissions, tags = tags, raw = json,
+            )
+        }
+
+        /** Reads a boolean setting the way JS truthiness would. */
+        fun truthy(v: JsonElement?): Boolean {
+            val p = v as? JsonPrimitive ?: return false
+            return p.booleanOrNull ?: p.doubleOrNull?.let { it != 0.0 } ?: p.content.isNotEmpty()
+        }
+    }
+}
+
+class ManifestException(val problems: List<String>) : Exception(problems.joinToString("; "))

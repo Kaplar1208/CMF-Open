@@ -19,6 +19,8 @@ android {
     buildFeatures {
         compose = true
     }
+    // Apps that ship inside the APK; see the bundledApps task below.
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/bundledApps"))
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -40,5 +42,17 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlin.test)
 }
+
+// Registered last: realizing preBuild earlier configures the Kotlin tasks before the
+// kotlin {} block runs, and Gradle then sees Java 17 against Kotlin 21.
+/** The web store apps, our own apps (companion/apps) and the alive test, as assets/apps/<name>.js. */
+val bundledApps = tasks.register<Sync>("bundledApps") {
+    from(rootProject.file("../web/public/apps")) { include("*.js") }
+    from(rootProject.file("apps")) { include("*.js") }
+    from(rootProject.file("../custom/companion-spike")) { include("alive-test.js") }
+    into(layout.buildDirectory.dir("generated/bundledApps/apps"))
+}
+tasks.named("preBuild") { dependsOn(bundledApps) }

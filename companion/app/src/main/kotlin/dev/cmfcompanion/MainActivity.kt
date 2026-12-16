@@ -17,8 +17,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.core.content.ContextCompat
+import dev.cmfcompanion.apps.AppManager
+import dev.cmfcompanion.ui.CompanionRoot
 import dev.cmfcompanion.ui.WatchActions
-import dev.cmfcompanion.ui.WatchScreen
 import dev.cmfcompanion.watch.Link
 import dev.cmfcompanion.watch.WatchAssociation
 import dev.cmfcompanion.watch.WatchHub
@@ -27,6 +28,15 @@ import dev.cmfcompanion.watch.WatchStore
 
 class MainActivity : ComponentActivity() {
     private lateinit var store: WatchStore
+    private var onScript: ((String) -> Unit)? = null
+
+    private val scriptPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val cb = onScript
+        onScript = null
+        if (uri == null || cb == null) return@registerForActivityResult
+        val text = runCatching { contentResolver.openInputStream(uri)!!.use { String(it.readBytes(), Charsets.UTF_8) } }
+        text.onSuccess(cb).onFailure { WatchHub.log("could not read the app file: ${it.message}") }
+    }
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         WatchHub.log("permissions: ${granted.entries.joinToString { "${it.key.substringAfterLast('.')}=${it.value}" }}")
@@ -44,6 +54,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = WatchStore(this)
+        AppManager.init(this)
         WatchHub.update { it.copy(address = store.address, name = store.name) }
         requestRuntimePermissions()
         if (store.enabled && store.address != null && hasConnectPermission()) WatchService.start(this)
@@ -63,7 +74,10 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                WatchScreen(actions, batteryExempt = { isIgnoringBatteryOptimizations() })
+                CompanionRoot(actions, batteryExempt = { isIgnoringBatteryOptimizations() }, pickScript = { cb ->
+                    onScript = cb
+                    scriptPicker.launch(arrayOf("text/javascript", "application/javascript", "application/x-javascript", "text/plain", "application/octet-stream"))
+                })
             }
         }
     }

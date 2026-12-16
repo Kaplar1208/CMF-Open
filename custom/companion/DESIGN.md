@@ -93,6 +93,7 @@ la más completa y la que verificamos en hardware. Python queda como segunda ref
 
 ### 3.4 Motor de apps (`runtime`)
 
+- **Motor (fase 3):** quickjs-kt 1.0.15 con Kotlin 2.4. Las razones de esa versión están en AGENTS.md.
 - **Motor:** `dokar3/quickjs-kt` (QuickJS, Apache-2.0): ES modules, `evaluate` suspendible,
   funciones async expuestas desde Kotlin. Alternativa si falla: Zipline. V8 (Javet) se
   descarta por tamaño.

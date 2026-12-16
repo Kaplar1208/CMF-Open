@@ -18,6 +18,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.cmfcompanion.MainActivity
 import dev.cmfcompanion.R
+import dev.cmfcompanion.apps.AppManager
 import dev.cmfcompanion.ble.BleTransport
 import dev.cmfcompanion.core.AuthError
 import dev.cmfcompanion.core.Session
@@ -43,8 +44,8 @@ import java.util.Locale
  * Keeps the watch connected in the main process, which HyperOS does not freeze while a
  * foreground service runs (the WebView renderer it does freeze; see DESIGN.md §2).
  *
- * Phase 2 also runs the screen-off probe: a native tick every 30 s that shows its counters on
- * the watch's music screen, and immediate feedback for every watch button.
+ * Watch buttons go to the running JS app ([AppManager]). With no app running, the phase-2 probe
+ * shows its counters on the music screen every 30 s and answers every button.
  */
 class WatchService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -70,6 +71,8 @@ class WatchService : Service() {
         store.saveProbe(probe.snapshot())
         WatchHub.update { it.copy(probe = probe.snapshot()) }
         WatchHub.log("service created (restarts ${probe.snapshot().restarts})")
+        AppManager.init(this)
+        scope.launch { AppManager.restore() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -100,6 +103,7 @@ class WatchService : Service() {
 
     override fun onDestroy() {
         WatchHub.log("service destroyed")
+        AppManager.pause()
         scope.cancel()
         transport?.close()
         session = null
@@ -154,6 +158,7 @@ class WatchService : Service() {
                 WatchHub.log("connect failed: ${e.javaClass.simpleName}: ${e.message}")
             } finally {
                 session = null
+                AppManager.attach(null)
                 t.close()
             }
             val wait = backoff.next()
@@ -167,7 +172,9 @@ class WatchService : Service() {
         s.onMessage(::onWatchMessage)
         runCatching { s.firmwareVersion() }.onSuccess { fw -> WatchHub.update { it.copy(firmware = fw) } }
         refreshBattery(s)
-        pushStatus(s, "conectado")
+        // A running app gets the screen back; otherwise the probe shows its counters.
+        AppManager.attach(s)
+        if (!AppManager.isRunning) pushStatus(s, "conectado")
     }
 
     private fun onWatchMessage(msg: Message) {
@@ -178,6 +185,7 @@ class WatchService : Service() {
                 saveProbe()
                 WatchHub.update { it.copy(lastButton = "$button #$n") }
                 WatchHub.log("button $button #$n")
+                if (AppManager.press(button)) return
                 val s = session ?: return
                 scope.launch {
                     runCatching {
@@ -207,7 +215,7 @@ class WatchService : Service() {
             if (gap > PAUSE_MS) WatchHub.log("tick gap ${gap / 1000} s (frozen?)")
             val s = session ?: continue
             runCatching {
-                pushStatus(s, WatchHub.state.value.lastButton ?: "sin botones")
+                if (!AppManager.isRunning) pushStatus(s, WatchHub.state.value.lastButton ?: "sin botones")
                 if (++ticks % BATTERY_EVERY_TICKS == 0) refreshBattery(s)
             }.onFailure { WatchHub.log("tick update failed: ${it.message}") }
         }

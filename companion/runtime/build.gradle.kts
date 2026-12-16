@@ -14,5 +14,8 @@ kotlin {
 dependencies {
     implementation(project(":core"))
     implementation(libs.kotlinx.coroutines.core)
+    api(libs.quickjs)
+    implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotlinx.coroutines.test)
 }
