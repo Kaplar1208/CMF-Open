@@ -35,7 +35,9 @@ Hallazgos (2026-12-15):
 Resultado de la prueba de pantalla apagada: el proceso principal (FGS) sobrevive y mantiene BLE; el proceso de la WebView lo congela HyperOS (`SmartPower`) aunque se use `setRendererPriorityPolicy(IMPORTANT, false)`. Opción 1 (lógica en WebView) descartada → opción 2.
 
 ## App compañera nativa (opción 2)
-Diseño en `custom/companion/DESIGN.md` (borrador, pendiente de revisión del usuario): núcleo Kotlin en el servicio (protocolo portado del TS, validado con `web/src/lib/__fixtures__/vectors.json`), apps JS en QuickJS (`dokar3/quickjs-kt`) con el mismo contrato del Worker web, carátulas con shim Canvas nativo, UI Compose, CDM para segundo plano. Proyecto previsto en `companion/` en un fork propio.
+Diseño en `custom/companion/DESIGN.md` (borrador, pendiente de revisión del usuario): núcleo Kotlin en el servicio (protocolo portado del TS, validado con `web/src/lib/__fixtures__/vectors.json`), apps JS en QuickJS (`dokar3/quickjs-kt`) con el mismo contrato del Worker web, carátulas con shim Canvas nativo, UI Compose, CDM para segundo plano. Decisiones del usuario (2026-12-15): UI nativa Compose, fork propio (`origin` = Kaplar1208/CMF-Open, `upstream` = TechJeeper/CMF-Open), nombre "CMF Companion" / `dev.cmfcompanion`, carátulas (fase 4) antes que notificaciones (fase 5).
+
+Fase 0 hecha en la rama `companion/phase0`: proyecto Gradle en `companion/` (módulos `core`, `runtime`, `faces`, `app`; AGP 8.13, Kotlin 2.2.21, Compose BOM 2025.09, bytecode Java 17 compilado con el JDK 21 del PATH). `.\gradlew.bat test :app:assembleDebug` pasa. Siguiente: fase 1 (protocolo en `core` contra `vectors.json`). Neon (`gemini_code`) falló por tercera vez con "agy finished with status ERROR" vacío; la fase 0 se escribió a mano.
 
 Otros hallazgos del análisis: `stretch.js`, `journal.js` y `bpm.js` llaman `watch.notify`/`watch.vibrate`, que no existen en el SDK; el login del TS (`POLL + "CMF App Store"`) y el de Python (`0xA5 + "CMF Watch 3 Pro"`) difieren; 13 carátulas usan `Math.random` en vez de `env.random`.
 
