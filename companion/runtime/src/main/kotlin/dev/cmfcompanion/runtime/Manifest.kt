@@ -51,6 +51,8 @@ data class AppManifest(
         private val ID = Regex("^[a-z0-9][a-z0-9-]{1,39}$")
         private val SEMVER = Regex("^\\d+\\.\\d+\\.\\d+([-+].*)?$")
         const val MIN_TICK_SECONDS = 0.25
+        /** `network`: fetch; `location`: watch.location(). */
+        val PERMISSIONS = setOf("network", "location")
         const val MAX_SOURCE_BYTES = 512 * 1024
 
         fun defaultOf(s: SettingSpec): JsonElement = s.default?.takeIf { it !is JsonNull } ?: when (s.type) {
@@ -102,7 +104,7 @@ data class AppManifest(
 
             val permissions = (root["permissions"] as? JsonArray)?.mapNotNull {
                 val p = (it as? JsonPrimitive)?.contentOrNull
-                if (p != "network") { errors += "manifest.permissions: unknown permission $p"; null } else p
+                if (p !in PERMISSIONS) { errors += "manifest.permissions: unknown permission $p"; null } else p
             }?.toSet() ?: emptySet()
             val tags = (root["tags"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
 

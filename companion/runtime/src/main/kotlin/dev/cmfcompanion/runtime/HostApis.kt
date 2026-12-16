@@ -28,6 +28,15 @@ fun interface AppHttp {
     suspend fun fetch(req: HttpRequest): HttpResponse
 }
 
+/** A position from the phone; [accuracyM] is the radius in metres, when known. */
+data class GeoFix(val lat: Double, val lon: Double, val accuracyM: Double?, val timeMs: Long)
+
+/** The phone's location for `watch.location()` (apps with `permissions: ['location']`). */
+fun interface AppLocation {
+    /** A fix no older than [maxAgeMs], or null when there is none or no permission. */
+    suspend fun current(maxAgeMs: Long): GeoFix?
+}
+
 /** Plain [HttpURLConnection] client: enough for JSON APIs (open-meteo, coingecko, Supabase). */
 class UrlConnectionHttp(
     private val connectTimeoutMs: Int = 10_000,

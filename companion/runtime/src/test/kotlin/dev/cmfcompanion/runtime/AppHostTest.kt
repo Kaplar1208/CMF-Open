@@ -63,6 +63,34 @@ class AppHostTest {
     }
 
     @Test
+    fun locationNeedsItsPermission() = runBlocking {
+        val log = LogSink()
+        val fix = AppLocation { GeoFix(1.5, -2.25, 30.0, 1000L) }
+        val screen = FakeScreen()
+        val allowed = AppHost(
+            app("tickInterval: null, permissions: ['location']", """
+                export default { async start(w) { const p = await w.location(); w.card('at', `${'$'}{p.lat},${'$'}{p.lon},${'$'}{p.accuracy}`) } }
+            """),
+            screen, MemStorage(), location = fix, log = log.fn,
+        )
+        allowed.start()
+        until { screen.calls.isNotEmpty() }
+        allowed.stop()
+        assertEquals(listOf("card at | 1.5,-2.25,30"), screen.calls.toList())
+
+        val denied = AppHost(
+            app("tickInterval: null", """
+                export default { async start(w) { await w.location() } }
+            """),
+            FakeScreen(), MemStorage(), location = fix, log = log.fn,
+        )
+        denied.start()
+        until { denied.handlerErrors > 0 }
+        denied.stop()
+        assertTrue(log.errors().any { it.contains("permissions: ['location']") }, log.lines.toString())
+    }
+
+    @Test
     fun handlerErrorsDoNotKillTheApp() = runBlocking {
         val screen = FakeScreen()
         val log = LogSink()

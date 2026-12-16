@@ -129,6 +129,14 @@
     },
     log: (...a) => host.log('info', a.map(show).join(' ')),
     exit: () => host.exit(),
+    // CMF Companion extension: the phone's position (permissions: ['location']), or null.
+    // { lat, lon, accuracy (m, when known), time (ms) }; opts.maxAgeMin: oldest fix accepted (30).
+    location: async (opts = {}) => {
+      const age = Number(opts.maxAgeMin ?? 30)
+      const r = JSON.parse(await host.location(Math.max(0, Number.isFinite(age) ? age : 30) * 60000))
+      if (r.error) throw new Error(r.error)
+      return r.fix ?? null
+    },
     // CMF Companion extension: live data for watch faces (`env.data[appId][key]`).
     publish: (key, value) => {
       const json = JSON.stringify(value)

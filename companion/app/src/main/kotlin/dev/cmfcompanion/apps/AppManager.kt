@@ -36,6 +36,7 @@ object AppManager {
 
     lateinit var repo: AppRepository
         private set
+    private lateinit var location: AndroidLocation
 
     private val screen = SessionScreen()
     private val mutex = Mutex()
@@ -48,7 +49,10 @@ object AppManager {
 
     @Synchronized
     fun init(context: Context) {
-        if (!::repo.isInitialized) repo = AppRepository(context)
+        if (!::repo.isInitialized) {
+            repo = AppRepository(context)
+            location = AndroidLocation(context)
+        }
     }
 
     /** The watch session to draw on, or null while the watch is away. */
@@ -77,6 +81,7 @@ object AppManager {
             log = { level, text -> onLog(level, text) },
             onStopped = { scope.launch { onStopped(h) } },
             publish = { app, key, json -> FaceManager.data.put(app, key, json) },
+            location = location,
         )
         h.start()
         host = h

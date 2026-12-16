@@ -62,22 +62,31 @@ class FacesTest {
     fun fishingFaceDrawsPublishedData() = runBlocking {
         val src = File(REPO, "companion/faces/js/fishing.js").readText()
         val now = ZonedDateTime.parse("2026-12-15T07:10:00-06:00").toInstant().toEpochMilli()
-        val hub = DataHub()
-        hub.put(
-            "fishing", "state",
-            """{"lure":"Rapala plateado 7 cm","today":3,"placeSet":true,"weather":{"pressure_hpa":1019.6,
-               "pressure_trend":"down","trend_arrow":"↓","wind_kmh":8.2,"wind_cardinal":"NE","temp_c":17.4,
-               "moon_pct":41,"moon_name":"Creciente","stale":false}}""",
-        )
-        val withData = AwtRaster()
-        val m = FaceHost.render(src, withData, nowMs = now, data = hub.snapshot())
-        assertEquals("fishing", m.id)
-        assertTrue(m.isLive)
-        ImageIO.write(withData.image, "png", File(out, "companion-fishing.png"))
+        fun state(solunar: String) = """{"lure":"Senko Negro/Rojo (Texas) 5 pulgadas","today":3,"placeSet":true,"auto":true,
+               "weather":{"pressure_hpa":1019.6,"pressure_trend":"down","trend_arrow":"↓","trend":"down_mild",
+               "trend_label":"Baja leve","wind_kmh":8.2,"wind_cardinal":"NE","temp_c":17.4,"moon_pct":41,
+               "moon_name":"Creciente","stale":false},
+               "tactics":{"window":"golden","activity":"ACTIVA","color":"#4ade80","tactic":"FONDO / LENTO","trend_label":"Baja leve"},
+               "solunar":$solunar}"""
+        var withData: AwtRaster? = null
+        for ((name, sol) in listOf(
+            "tactic" to """{"state":"none","label":null}""",
+            "major" to """{"state":"major","label":"VENTANA MAYOR"}""",
+            "soon" to """{"state":"soon","label":"PRÓX. VENTANA 45m","minutes":45}""",
+        )) {
+            val hub = DataHub()
+            hub.put("fishing", "state", state(sol))
+            val r = AwtRaster()
+            val m = FaceHost.render(src, r, nowMs = now, data = hub.snapshot())
+            assertEquals("fishing", m.id)
+            assertTrue(m.isLive)
+            ImageIO.write(r.image, "png", File(out, "companion-fishing-$name.png"))
+            if (withData == null) withData = r
+        }
         val empty = AwtRaster()
         FaceHost.render(src, empty, nowMs = now)
         ImageIO.write(empty.image, "png", File(out, "companion-fishing-empty.png"))
-        assertTrue(brightPixels(withData) > brightPixels(empty) + 500)
+        assertTrue(brightPixels(withData!!) > brightPixels(empty) + 500)
     }
 
     @Test

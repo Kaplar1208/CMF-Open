@@ -4,15 +4,20 @@
 // Línea 1: "<señuelo> | <capturas de hoy>"; línea 2: "1013 hPa↑ | 12 km/h" (Open-Meteo).
 // Las capturas se guardan en watch.storage y, si hay URL y key de Supabase, se suben a la
 // tabla `catches` (las pendientes se reintentan en cada tick).
+// Con «Ubicación automática» el clima es el del sitio donde está el teléfono (watch.location(),
+// extensión de CMF Companion); si no hay ubicación, usa la latitud y longitud de los ajustes.
+// La carátula de pesca recibe además una lectura táctica del clima: tendencia de presión en
+// palabras, ventana horaria (dorada, día, noche), nivel de actividad, una táctica sugerida y
+// la tabla solunar (periodos mayores y menores según la luna, calculados en el teléfono).
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.0.0',
+  version: '1.1.0',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
   tickInterval: 60,
-  permissions: ['network'],
+  permissions: ['network', 'location'],
   tags: ['outdoors'],
   buttons: { next: 'Señuelo siguiente', prev: 'Señuelo anterior', play: 'Registrar captura', pause: 'Registrar captura' },
   settings: [
@@ -22,7 +27,8 @@ export const manifest = {
       type: 'textarea',
       default: 'Senko Negro/Rojo (Texas)\nSenko Verde (Wacky)\nJig\nCrankbait',
     },
-    { key: 'lat', label: 'Latitud', type: 'number', default: 0, help: 'Del lugar de pesca, en grados (p. ej. 19.43)' },
+    { key: 'autoLocation', label: 'Ubicación automática', type: 'boolean', default: true, help: 'El clima del sitio donde está el teléfono' },
+    { key: 'lat', label: 'Latitud', type: 'number', default: 0, help: 'Si no hay ubicación automática; en grados (p. ej. 19.43)' },
     { key: 'lon', label: 'Longitud', type: 'number', default: 0, help: 'En grados, negativa al oeste (p. ej. -99.13)' },
     { key: 'refreshMin', label: 'Actualizar clima cada (min)', type: 'number', default: 15 },
     { key: 'supabaseUrl', label: 'Supabase URL (opcional)', type: 'text', default: '' },
@@ -64,6 +70,181 @@ export function pressureTrend(delta) {
   return ['steady', '→']
 }
 
+/** Tendencia de presión en 3 h, en cinco niveles: [trend, etiqueta]. */
+export function pressureTrend5(delta3h) {
+  if (delta3h <= -2.5) return ['down_fast', 'Caída brusca']
+  if (delta3h <= -0.6) return ['down_mild', 'Baja leve']
+  if (delta3h < 0.6) return ['steady', 'Estable']
+  if (delta3h < 2.5) return ['up_mild', 'Sube leve']
+  return ['up_fast', 'Sube fuerte']
+}
+
+/** "2026-12-16T07:05" en la hora local del sitio (desfase en segundos) → ms epoch. */
+export function localIsoToMs(iso, offsetSec) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(iso || ''))
+  if (!m) return null
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) - (Number(offsetSec) || 0) * 1000
+}
+
+const HOUR = 3600000
+const DAY = 24 * HOUR
+
+/**
+ * Ventana horaria: 'golden' (30 min antes a 90 min después del amanecer, o 90 min antes a
+ * 30 min después del atardecer), 'day' o 'night'. Sin amanecer/atardecer usa 06:30 y 18:30 locales.
+ */
+export function timeWindow(now, sunriseMs, sunsetMs) {
+  let rise = sunriseMs
+  let set = sunsetMs
+  if (!Number.isFinite(rise) || !Number.isFinite(set) || set <= rise) {
+    const d = new Date(now)
+    rise = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 6, 30).getTime()
+    set = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 18, 30).getTime()
+  } else {
+    // Los datos son de un día: llevarlos al día de `now`.
+    const k = Math.round((now - (rise + set) / 2) / DAY)
+    rise += k * DAY
+    set += k * DAY
+  }
+  const min = 60000
+  if ((now >= rise - 30 * min && now <= rise + 90 * min) || (now >= set - 90 * min && now <= set + 30 * min)) return 'golden'
+  return now > rise && now < set ? 'day' : 'night'
+}
+
+export const ACTIVITY_COLORS = { ACTIVA: '#4ade80', MODERADA: '#facc15', LENTA: '#f87171' }
+
+/** Nivel de actividad de los peces según tendencia, viento, temperatura y ventana. */
+export function activityLevel(w, window) {
+  const wind = Number(w.wind_kmh)
+  const temp = Number(w.temp_c)
+  if (w.trend === 'down_mild' || (window === 'golden' && wind >= 6 && wind <= 22)) return 'ACTIVA'
+  if (w.trend === 'down_fast' || w.trend === 'up_fast' || wind > 28 || (temp < 14 && window === 'day')) return 'LENTA'
+  return 'MODERADA'
+}
+
+/** Táctica sugerida (corta, para la carátula). */
+export function tacticHint(w, window) {
+  const wind = Number(w.wind_kmh)
+  const temp = Number(w.temp_c)
+  if (wind >= 10 && wind <= 25) return 'ORILLA VIENTO'
+  if (temp < 18 || w.trend === 'up_fast' || w.trend === 'down_fast' || (window === 'day' && temp > 29)) return 'FONDO / LENTO'
+  if (window === 'golden' && wind < 12 && temp >= 18) return 'SUPERFICIE / MEDIA'
+  return 'MEDIA AGUA'
+}
+
+// ---- tablas solunares ---------------------------------------------------------------------
+// Periodos mayores: la luna pasa por el meridiano (arriba o abajo del todo), ±1 h.
+// Periodos menores: sale o se pone la luna, ±30 min. Posición de la luna con las fórmulas
+// de baja precisión de SunCalc (error de pocos minutos: de sobra para esto).
+const RAD = Math.PI / 180
+const OBLIQ = RAD * 23.4397
+
+function moonAt(ms, lat, lon) {
+  const d = ms / DAY - 0.5 + 2440588 - 2451545
+  const L = RAD * (218.316 + 13.176396 * d)
+  const M = RAD * (134.963 + 13.064993 * d)
+  const F = RAD * (93.272 + 13.22935 * d)
+  const l = L + RAD * 6.289 * Math.sin(M)
+  const b = RAD * 5.128 * Math.sin(F)
+  const ra = Math.atan2(Math.sin(l) * Math.cos(OBLIQ) - Math.tan(b) * Math.sin(OBLIQ), Math.cos(l))
+  const dec = Math.asin(Math.sin(b) * Math.cos(OBLIQ) + Math.cos(b) * Math.sin(OBLIQ) * Math.sin(l))
+  const sidereal = RAD * (280.16 + 360.9856235 * d) + RAD * lon
+  let H = (sidereal - ra) % (2 * Math.PI)
+  if (H > Math.PI) H -= 2 * Math.PI
+  if (H <= -Math.PI) H += 2 * Math.PI
+  const phi = RAD * lat
+  const alt = Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H))
+  return { alt, H }
+}
+
+/** Instantes de la luna entre `from` y `to`: tránsito, tránsito inferior, salida y puesta. */
+export function moonEvents(lat, lon, from, to) {
+  const STEP = 10 * 60000
+  const H0 = 0.133 * RAD // borde superior con refracción, aprox.
+  const out = []
+  // Malla alineada a 10 min: la misma muestra siempre cae en el mismo instante, así los
+  // periodos no se mueven de un tick a otro (y la carátula no se vuelve a subir por nada).
+  from = Math.floor(from / STEP) * STEP
+  let prevT = from
+  let prev = moonAt(from, lat, lon)
+  for (let t = from + STEP; t <= to; t += STEP) {
+    const cur = moonAt(t, lat, lon)
+    const at = (a, b) => prevT + (STEP * a) / (a - b) // cruce por cero interpolado
+    if (prev.alt - H0 < 0 && cur.alt - H0 >= 0) out.push({ kind: 'rise', t: at(prev.alt - H0, cur.alt - H0) })
+    if (prev.alt - H0 >= 0 && cur.alt - H0 < 0) out.push({ kind: 'set', t: at(prev.alt - H0, cur.alt - H0) })
+    if (prev.H < 0 && cur.H >= 0 && cur.H - prev.H < Math.PI) out.push({ kind: 'transit', t: at(prev.H, cur.H) })
+    if (prev.H > 0 && cur.H < 0 && prev.H - cur.H > Math.PI) {
+      // Cruza ±180°: el tránsito inferior.
+      const a = prev.H - Math.PI
+      const b = cur.H + Math.PI
+      out.push({ kind: 'underfoot', t: at(a, b) })
+    }
+    prev = cur
+    prevT = t
+  }
+  return out
+}
+
+/**
+ * Periodos solunares alrededor de `now`: el actual (si lo hay), el siguiente y todos los de
+ * hoy y mañana. Cada uno: { type: 'MAYOR'|'MENOR', start, end, center } en ms.
+ */
+export function solunar(lat, lon, now = Date.now()) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return null
+  // Hoy y mañana completos (más un margen), fijos durante el día.
+  const d = new Date(now)
+  const today = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const periods = moonEvents(lat, lon, today - 2 * HOUR, today + 2 * DAY + 2 * HOUR).map((e) => {
+    const major = e.kind === 'transit' || e.kind === 'underfoot'
+    const half = major ? HOUR : HOUR / 2
+    const min = (x) => Math.round(x / 60000) * 60000
+    return { type: major ? 'MAYOR' : 'MENOR', start: min(e.t - half), end: min(e.t + half), center: min(e.t) }
+  }).sort((a, b) => a.start - b.start)
+  // Mayores primero cuando se solapan con un menor.
+  const current = periods.filter((p) => p.start <= now && now < p.end).sort((a, b) => (a.type === 'MAYOR' ? -1 : 1) - (b.type === 'MAYOR' ? -1 : 1))[0] || null
+  const next = periods.find((p) => p.start > now) || null
+  return { current, next, periods: periods.filter((p) => p.end > today && p.start < today + 2 * DAY) }
+}
+
+/**
+ * Lo solunar, simplificado para la muñeca: dentro de una ventana, "VENTANA MAYOR"/"MENOR";
+ * si la próxima empieza en ≤ 90 min, "PRÓX. VENTANA 45m" (en pasos de 15 min, para no
+ * volver a subir la carátula cada minuto); si no, null y la barra muestra la táctica.
+ */
+export function solunarStatus(sol, now = Date.now()) {
+  if (!sol) return null
+  if (sol.current) {
+    return { state: sol.current.type === 'MAYOR' ? 'major' : 'minor', label: `VENTANA ${sol.current.type}` }
+  }
+  if (sol.next) {
+    const min = Math.max(15, Math.ceil((sol.next.start - now) / 60000 / 15) * 15)
+    if (min <= 90) return { state: 'soon', label: `PRÓX. VENTANA ${min}m`, minutes: min }
+  }
+  return { state: 'none', label: null }
+}
+
+/**
+ * Para el registro de capturas: en qué ventana cayó (major, minor o none) y los minutos
+ * respecto al centro de la ventana más cercana (negativo: antes del centro).
+ */
+export function catchSolunar(sol, now = Date.now()) {
+  if (!sol || !sol.periods.length) return { solunar_window: null, solunar_offset_min: null }
+  const nearest = sol.periods.reduce((a, b) => (Math.abs(b.center - now) < Math.abs(a.center - now) ? b : a))
+  const inside = sol.current
+  return {
+    solunar_window: inside ? (inside.type === 'MAYOR' ? 'major' : 'minor') : 'none',
+    solunar_offset_min: Math.round((now - (inside || nearest).center) / 60000),
+  }
+}
+
+/** Todo lo táctico junto, calculado al dibujar (la ventana horaria cambia sin pedir clima). */
+export function tactics(w, now = Date.now()) {
+  if (!w) return null
+  const window = timeWindow(now, w.sunrise_ms, w.sunset_ms)
+  const activity = activityLevel(w, window)
+  return { window, activity, color: ACTIVITY_COLORS[activity], tactic: tacticHint(w, window), trend_label: w.trend_label }
+}
+
 export function cardinal(deg) {
   return CARDINALS[Math.floor((((deg % 360) + 360) % 360 + 22.5) / 45) % 8]
 }
@@ -91,12 +272,20 @@ export function parseOpenMeteo(payload, now = Date.now()) {
   if (![pressure, wind, dir, temp].every(Number.isFinite)) throw new Error('respuesta de Open-Meteo incompleta')
   const hourly = ((payload.hourly && payload.hourly.pressure_msl) || []).filter((p) => p !== null && p !== undefined)
   const delta = hourly.length ? pressure - Number(hourly[0]) : 0
-  const [trend, arrow] = pressureTrend(delta)
+  const [coarse, arrow] = pressureTrend(delta)
+  const [trend5, label] = pressureTrend5(delta)
   const [moonPct, moonName] = moonPhase(now)
+  const daily = payload.daily || {}
+  const offset = payload.utc_offset_seconds
   return {
     pressure_hpa: round1(pressure),
-    pressure_trend: trend,
+    pressure_trend: coarse,
     trend_arrow: arrow,
+    delta_3h: round1(delta),
+    trend: trend5,
+    trend_label: label,
+    sunrise_ms: localIsoToMs((daily.sunrise || [])[0], offset),
+    sunset_ms: localIsoToMs((daily.sunset || [])[0], offset),
     wind_kmh: round1(wind),
     wind_dir_deg: round1(dir),
     wind_cardinal: cardinal(dir),
@@ -116,6 +305,8 @@ async function fetchWeather(lat, lon) {
     'hourly=pressure_msl',
     'past_hours=3',
     'forecast_hours=1',
+    'daily=sunrise,sunset',
+    'forecast_days=1',
     'timezone=auto',
     'wind_speed_unit=kmh',
   ].join('&')
@@ -177,9 +368,36 @@ let idx = 0
 let weather = null
 let lastFetch = 0
 
+let autoPlace = null // [lat, lon] del teléfono, si hay
+
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0)
-const place = (watch) => [num(watch.settings.lat), num(watch.settings.lon)]
+const useAuto = (watch) => watch.settings.autoLocation !== false && typeof watch.location === 'function'
+const manualPlace = (watch) => [num(watch.settings.lat), num(watch.settings.lon)]
+const place = (watch) => {
+  const m = manualPlace(watch)
+  if (useAuto(watch) && autoPlace) return autoPlace
+  return m
+}
 const hasPlace = (watch) => place(watch).some((x) => x !== 0)
+
+const currentSolunar = (watch, now = Date.now()) => (hasPlace(watch) ? solunar(place(watch)[0], place(watch)[1], now) : null)
+
+/** Pide la ubicación al teléfono; si no hay, se queda con la última conocida o la manual. */
+async function locate(watch) {
+  if (!useAuto(watch)) return
+  try {
+    const p = await watch.location({ maxAgeMin: 30 })
+    if (p && Number.isFinite(p.lat) && Number.isFinite(p.lon)) {
+      // 3 decimales (~100 m): de sobra para el clima y no guarda la posición exacta.
+      autoPlace = [Math.round(p.lat * 1000) / 1000, Math.round(p.lon * 1000) / 1000]
+      watch.storage.set('autoPlace', autoPlace)
+    } else if (!autoPlace) {
+      watch.log('ubicación: el teléfono no dio posición; uso la de los ajustes')
+    }
+  } catch (e) {
+    watch.log(`ubicación: ${e.message}`)
+  }
+}
 const catches = (watch) => watch.storage.get('catches', [])
 
 export function lines(lure, today, w, placeSet = true) {
@@ -196,7 +414,15 @@ async function render(watch) {
   const [l1, l2] = lines(lures[idx], today, weather, hasPlace(watch))
   // Datos para la carátula de pesca (companion/faces/js/fishing.js). Solo existe en CMF Companion.
   if (typeof watch.publish === 'function') {
-    watch.publish('state', { lure: lures[idx], today, weather, placeSet: hasPlace(watch) })
+    watch.publish('state', {
+      lure: lures[idx],
+      today,
+      weather,
+      placeSet: hasPlace(watch),
+      auto: useAuto(watch) && !!autoPlace,
+      tactics: tactics(weather),
+      solunar: solunarStatus(currentSolunar(watch)),
+    })
   }
   await watch.status(l1, l2)
   if (weather) {
@@ -206,6 +432,7 @@ async function render(watch) {
 
 async function refreshWeather(watch) {
   lastFetch = Date.now()
+  await locate(watch)
   if (!hasPlace(watch)) return
   try {
     const [lat, lon] = place(watch)
@@ -256,6 +483,7 @@ export default {
       .filter(Boolean)
     if (!lures.length) lures = ['Señuelo']
     idx = Math.min(Math.max(0, watch.storage.get('lureIdx', 0)), lures.length - 1)
+    autoPlace = watch.storage.get('autoPlace', null)
     const cached = watch.storage.get('weather', null)
     weather = cached ? { ...cached, stale: true } : null
     await render(watch)
@@ -270,7 +498,7 @@ export default {
       await render(watch)
     } else if (button === 'play' || button === 'pause') {
       const [lat, lon] = place(watch)
-      const c = makeCatch(lures[idx], lat, lon, weather)
+      const c = { ...makeCatch(lures[idx], lat, lon, weather), ...catchSolunar(currentSolunar(watch)) }
       const all = catches(watch)
       all.push(c)
       watch.storage.set('catches', all)

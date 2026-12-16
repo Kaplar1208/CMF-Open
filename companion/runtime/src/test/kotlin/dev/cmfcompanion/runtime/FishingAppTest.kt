@@ -90,6 +90,40 @@ class FishingAppTest {
     }
 
     @Test
+    fun usesThePhoneLocationAndPublishesTactics() = runBlocking {
+        val urls = CopyOnWriteArrayList<String>()
+        val net = AppHttp { req ->
+            urls += req.url
+            HttpResponse(
+                req.url, 200, "OK", emptyMap(),
+                meteo.dropLast(1) + ""","utc_offset_seconds":-21600,"daily":{"sunrise":["2026-12-16T07:05"],"sunset":["2026-12-16T18:10"]}}""",
+            )
+        }
+        val published = CopyOnWriteArrayList<String>()
+        val host = AppHost(
+            source, FakeScreen(), MemStorage(), http = net,
+            savedSettings = mapOf("lat" to JsonPrimitive(10.5), "lon" to JsonPrimitive(-20.25)),
+            publish = { _, key, json -> if (key == "state") published += json },
+            location = AppLocation { GeoFix(1.23456, -2.5, 25.0, System.currentTimeMillis()) },
+        )
+        host.start()
+        until { published.any { "tactics\":{" in it } }
+        host.stop()
+        val url = urls.first { it.startsWith("https://api.open-meteo.com/") }
+        assertTrue("latitude=1.235&longitude=-2.5" in url, url)
+        assertTrue("daily=sunrise,sunset" in url, url)
+        val state = Json.parseToJsonElement(published.last { "tactics\":{" in it }) as JsonObject
+        val w = state["weather"] as JsonObject
+        assertEquals("up_mild", w["trend"]!!.jsonPrimitive.content)
+        assertEquals("Sube leve", w["trend_label"]!!.jsonPrimitive.content)
+        assertEquals("1797426300000", w["sunrise_ms"].toString()) // 07:05 at UTC-6
+        val t = state["tactics"] as JsonObject
+        assertEquals("ORILLA VIENTO", t["tactic"]!!.jsonPrimitive.content)
+        assertTrue(t["activity"]!!.jsonPrimitive.content in setOf("ACTIVA", "MODERADA"), t.toString())
+        assertEquals(true, state["auto"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
     fun withoutPlaceItAsksForIt() = runBlocking {
         val screen = FakeScreen()
         val host = AppHost(source, screen, MemStorage(), http = FakeNet(true, meteo))

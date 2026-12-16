@@ -55,6 +55,8 @@ class AppHost(
     private val callTimeoutMs: Long = CALL_TIMEOUT_MS,
     /** `watch.publish(key, value)`: (app id, key, JSON or "" to remove). */
     private val publish: (appId: String, key: String, json: String) -> Unit = { _, _, _ -> },
+    /** `watch.location()`; null when the phone gives no location. */
+    private val location: AppLocation? = null,
 ) {
     lateinit var manifest: AppManifest
         private set
@@ -220,6 +222,7 @@ class AppHost(
             asyncFunction("sleep") { a -> delay((a.getOrNull(0) as? Number)?.toLong() ?: 0L); null }
             asyncFunction("screen") { a -> drawScreen(a.str(0), Json.parseToJsonElement(a.str(1)) as JsonArray); null }
             asyncFunction("fetch") { a -> doFetch(a.str(0), a.str(1)) }
+            asyncFunction("location") { a -> doLocation((a.getOrNull(0) as? Number)?.toLong() ?: 1_800_000L) }
         }
         js.evaluate<Any?>(PRELUDE, "prelude.js")
     }
@@ -237,6 +240,29 @@ class AppHost(
             "buzz" -> screen.buzz()
             else -> error("unknown screen call $kind")
         }
+    }
+
+    private suspend fun doLocation(maxAgeMs: Long): String {
+        if ("location" !in manifest.permissions) {
+            return buildJsonObject { put("error", "the app did not declare permissions: ['location']") }.toString()
+        }
+        val fix = try {
+            location?.current(maxAgeMs.coerceAtLeast(0))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("warn", "${manifest.id}: location failed: ${e.message}")
+            null
+        }
+        return buildJsonObject {
+            if (fix == null) put("fix", JsonNull)
+            else put("fix", buildJsonObject {
+                put("lat", fix.lat)
+                put("lon", fix.lon)
+                fix.accuracyM?.let { put("accuracy", it) }
+                put("time", fix.timeMs)
+            })
+        }.toString()
     }
 
     private suspend fun doFetch(url: String, initJson: String): String {
@@ -318,6 +344,7 @@ class AppHost(
                             asyncFunction("sleep") { _ -> null }
                             asyncFunction("screen") { _ -> null }
                             asyncFunction("fetch") { _ -> """{"error":"no network while inspecting"}""" }
+                            asyncFunction("location") { _ -> """{"fix":null}""" }
                         }
                         js.evaluate<Any?>(PRELUDE, "prelude.js")
                         try {

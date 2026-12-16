@@ -1,22 +1,26 @@
 // Carátula de pesca para CMF Companion. Dibuja lo que publica la app de pesca
-// (companion/apps/fishing.js) con watch.publish('state', …): clima, capturas de hoy y señuelo.
-// El teléfono la vuelve a dibujar y a subir cuando esos datos cambian.
-// La franja de arriba (y<200) queda libre: ahí pinta el reloj su propia hora. Probado en un
-// Watch 3 Pro: el estilo 2 en x 80, y 85 es el que mejor queda (el 3 en x 80, y 30 también sirve);
-// los estilos 0, 1 y 4 son verticales y tapan los datos en cualquier posición.
+// (companion/apps/fishing.js) con watch.publish('state', …): clima, lectura táctica, ventana
+// solunar, capturas de hoy y señuelo. El teléfono la vuelve a dibujar y a subir cuando cambian.
+// Layout (466×466, textos dentro de un radio de 200 px desde el centro):
+//   y 35–165  libre para la hora del reloj (estilo 2 en x 80, y 40: los estilos 0, 1 y 4 son
+//             verticales en el Watch 3 Pro y tapan los datos)
+//   y 175–285 presión (valor, flecha, tendencia en palabras) | viento y temperatura
+//   y 304     barra táctica: VENTANA MAYOR/MENOR, PRÓX. VENTANA 45m o ACTIVIDAD · TÁCTICA
+//   y 345     luna y capturas de hoy · y 388 señuelo (24→18 px y "…" si no cabe)
 
 export const face = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.2.0',
+  version: '2.0.0',
   author: 'CMF Companion',
-  description: 'Presión y su tendencia, viento, temperatura, luna, capturas de hoy y el señuelo actual.',
+  description: 'Presión y su tendencia, viento, temperatura, actividad y táctica sugerida, ventana solunar, luna, capturas de hoy y señuelo.',
   tags: ['live', 'fishing', 'weather'],
-  live: 'Clima y capturas de la app de pesca',
-  clock: { style: 2, x: 80, y: 85, color: '#ffffff' },
+  live: 'Clima, táctica y capturas de la app de pesca',
+  clock: { style: 2, x: 80, y: 40, color: '#ffffff' },
   settings: [
     { key: 'accent', label: 'Color de etiquetas', type: 'color', default: '#22d3ee' },
-    { key: 'warm', label: 'Color de valores', type: 'color', default: '#facc15' },
+    { key: 'warm', label: 'Color del viento', type: 'color', default: '#facc15' },
+    { key: 'lureColor', label: 'Color del señuelo', type: 'color', default: '#fef08a' },
     { key: 'waves', label: 'Olas al fondo', type: 'boolean', default: true },
   ],
 }
@@ -93,13 +97,63 @@ function fitText(ctx, text, maxWidth) {
   return t + '…'
 }
 
+const C = 233
+const SAFE_R = 200
+
+/** Ancho disponible a la altura y dentro del círculo seguro. */
+const safeWidth = (y) => 2 * Math.sqrt(Math.max(0, SAFE_R * SAFE_R - (y - C) * (y - C)))
+
+/** Texto que cabe en maxWidth: baja la fuente de `from` a `to` px y, si aún no cabe, corta con "…". */
+function fitFont(ctx, text, maxWidth, from, to, weight = 'bold') {
+  for (let px = from; px >= to; px--) {
+    ctx.font = `${weight} ${px}px sans-serif`
+    if (ctx.measureText(text).width <= maxWidth) return text
+  }
+  return fitText(ctx, text, maxWidth)
+}
+
+/** Varios trozos de texto en una línea, centrados en cx: [{ text, font, color, gap }]. */
+function row(ctx, cx, y, parts) {
+  const widths = parts.map((p) => {
+    ctx.font = p.font
+    return ctx.measureText(p.text).width
+  })
+  const total = widths.reduce((a, w, i) => a + w + (i ? parts[i].gap ?? 6 : 0), 0)
+  let x = cx - total / 2
+  ctx.textAlign = 'left'
+  parts.forEach((p, i) => {
+    if (i) x += p.gap ?? 6
+    ctx.font = p.font
+    ctx.fillStyle = p.color
+    if (p.draw) p.draw(x, widths[i])
+    else ctx.fillText(p.text, x, y)
+    x += widths[i]
+  })
+  ctx.textAlign = 'center'
+}
+
+function pill(ctx, cx, y, text, bg, fg) {
+  ctx.font = 'bold 20px sans-serif'
+  const w = ctx.measureText(text).width + 28
+  const h = 32
+  ctx.beginPath()
+  if (ctx.roundRect) ctx.roundRect(cx - w / 2, y - h / 2, w, h, h / 2)
+  else ctx.rect(cx - w / 2, y - h / 2, w, h)
+  ctx.fillStyle = bg
+  ctx.fill()
+  ctx.fillStyle = fg
+  ctx.fillText(text, cx, y + 1)
+}
+
 export default function draw(ctx, env) {
   const { size, settings, now } = env
   const accent = settings.accent || '#22d3ee'
   const warm = settings.warm || '#facc15'
-  const c = size / 2
+  const lureColor = settings.lureColor || '#fef08a'
   const state = env.data && env.data.fishing && env.data.fishing.state
   const w = state && state.weather
+  const t = state && state.tactics
+  const sol = state && state.solunar
 
   // Fondo: noche sobre el agua.
   const bg = ctx.createLinearGradient(0, 0, 0, size)
@@ -112,7 +166,7 @@ export default function draw(ctx, env) {
     ctx.lineWidth = 2
     for (let i = 0; i < 4; i++) {
       const y = 372 + i * 22
-      ctx.strokeStyle = `rgba(34, 211, 238, ${0.10 + i * 0.04})`
+      ctx.strokeStyle = `rgba(34, 211, 238, ${0.08 + i * 0.03})`
       ctx.beginPath()
       for (let x = 0; x <= size; x += 6) {
         const yy = y + Math.sin(x / 34 + i * 1.7) * 5
@@ -126,74 +180,91 @@ export default function draw(ctx, env) {
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
 
+  // Separadores del bloque central (y 175–285).
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)'
   ctx.lineWidth = 2
   ctx.beginPath()
-  ctx.moveTo(78, 206)
-  ctx.lineTo(size - 78, 206)
-  ctx.moveTo(c, 218)
-  ctx.lineTo(c, w ? 316 : 284)
-  ctx.moveTo(92, 328)
-  ctx.lineTo(size - 92, 328)
+  ctx.moveTo(82, 175)
+  ctx.lineTo(size - 82, 175)
+  ctx.moveTo(C, 186)
+  ctx.lineTo(C, 276)
+  ctx.moveTo(96, 285)
+  ctx.lineTo(size - 96, 285)
   ctx.stroke()
 
-  const left = c - 76
-  const right = c + 76
+  const left = C - 76
+  const right = C + 76
+  const colW = 140
   ctx.font = 'bold 15px sans-serif'
   ctx.fillStyle = accent
-  ctx.fillText('PRESIÓN', left, 228)
-  ctx.fillText('VIENTO', right, 228)
+  ctx.fillText('PRESIÓN', left, 192)
+  ctx.fillText('VIENTO', right, 192)
 
   if (w) {
-    ctx.fillStyle = '#ffffff'
-    ctx.font = 'bold 46px sans-serif'
-    ctx.fillText(String(Math.round(w.pressure_hpa)), left, 266)
-    ctx.font = 'bold 20px sans-serif'
-    ctx.fillStyle = warm
-    ctx.fillText('hPa', left - 14, 302)
-    arrow(ctx, left + 26, 301, w.pressure_trend, 11, { up: '#4ade80', down: '#fb923c', steady: accent })
+    // Presión: "1020 hPa ↓" y la tendencia en palabras.
+    row(ctx, left, 228, [
+      { text: String(Math.round(w.pressure_hpa)), font: 'bold 36px sans-serif', color: '#ffffff' },
+      { text: 'hPa', font: 'bold 16px sans-serif', color: '#cbd5e1', gap: 4 },
+      {
+        text: 'MM', font: 'bold 16px sans-serif', color: '#ffffff', gap: 4,
+        draw: (x, wd) => arrow(ctx, x + wd / 2, 229, w.pressure_trend, 10, { up: '#4ade80', down: '#fb923c', steady: accent }),
+      },
+    ])
+    ctx.fillStyle = '#cbd5e1'
+    ctx.fillText(fitFont(ctx, w.trend_label || '', colW, 18, 14), left, 264)
 
-    ctx.fillStyle = warm
+    // Viento: "8 km/h NE" y la temperatura.
+    const windText = `${Math.round(w.wind_kmh)} km/h`
     ctx.font = 'bold 30px sans-serif'
-    ctx.fillText(`${Math.round(w.wind_kmh)} km/h`, right, 260)
-    ctx.font = 'bold 20px sans-serif'
-    ctx.fillStyle = accent
-    ctx.fillText(w.wind_cardinal || '', right - 34, 298)
+    const big = ctx.measureText(windText).width > colW - 40 ? 'bold 24px sans-serif' : 'bold 30px sans-serif'
+    row(ctx, right, 228, [
+      { text: windText, font: big, color: warm },
+      { text: w.wind_cardinal || '', font: 'bold 18px sans-serif', color: accent },
+    ])
     ctx.fillStyle = '#ffffff'
     ctx.font = 'bold 26px sans-serif'
-    ctx.fillText(`${Math.round(w.temp_c)}°C`, right + 22, 298)
+    ctx.fillText(`${Math.round(w.temp_c)}°C`, right, 264)
   } else {
     ctx.fillStyle = '#64748b'
     ctx.font = 'bold 22px sans-serif'
-    ctx.fillText('—', left, 270)
-    ctx.fillText('—', right, 270)
-    ctx.font = '600 14px sans-serif'
-    const why = !state ? 'Abre la app de pesca' : state.placeSet === false ? 'Configura lat/lon' : 'Sin datos del clima'
-    ctx.fillText(why, c, 306)
+    ctx.fillText('—', left, 232)
+    ctx.fillText('—', right, 232)
   }
 
-  // Luna y capturas.
-  const moon = moonOf(now.getTime())
-  drawMoon(ctx, c - 92, 356, 13, moon.phase, warm)
-  ctx.textAlign = 'left'
-  ctx.fillStyle = warm
-  ctx.font = 'bold 19px sans-serif'
-  ctx.fillText(`${moon.pct}%`, c - 72, 357)
-  ctx.textAlign = 'right'
-  ctx.fillStyle = '#ffffff'
-  ctx.font = 'bold 19px sans-serif'
-  const today = state ? Number(state.today) || 0 : 0
-  ctx.fillText(`${today} ${today === 1 ? 'captura' : 'capturas'}`, c + 104, 357)
+  // Barra táctica (y 304): la ventana solunar manda; si no, actividad · táctica.
+  const barY = 304
+  if (sol && (sol.state === 'major' || sol.state === 'minor')) {
+    pill(ctx, C, barY, sol.label, sol.state === 'major' ? '#4ade80' : '#a3e635', '#052e16')
+  } else if (sol && sol.state === 'soon') {
+    ctx.fillStyle = '#facc15'
+    ctx.fillText(fitFont(ctx, sol.label, safeWidth(barY) - 40, 20, 16), C, barY)
+  } else if (t) {
+    ctx.fillStyle = t.color || '#facc15'
+    ctx.fillText(fitFont(ctx, `● ${t.activity} · ${t.tactic}`, safeWidth(barY) - 40, 20, 15), C, barY)
+  } else {
+    ctx.fillStyle = '#94a3b8'
+    const why = !state ? 'Abre la app de pesca' : state.placeSet === false ? 'Sin ubicación: revisa la app' : 'Sin datos del clima'
+    ctx.fillText(fitFont(ctx, why, safeWidth(barY) - 40, 17, 14, '600'), C, barY)
+  }
 
-  ctx.textAlign = 'center'
+  // Luna y capturas (y 345), en blanco para leerse al sol.
+  const moon = moonOf(now.getTime())
+  const today = state ? Number(state.today) || 0 : 0
+  row(ctx, C, 345, [
+    { text: 'MM', font: 'bold 20px sans-serif', color: warm, draw: (x, wd) => drawMoon(ctx, x + wd / 2, 345, 12, moon.phase, '#facc15') },
+    { text: `${moon.pct}%`, font: 'bold 20px sans-serif', color: '#ffffff', gap: 8 },
+    { text: '·', font: 'bold 20px sans-serif', color: '#64748b', gap: 14 },
+    { text: `${today} cap.`, font: 'bold 20px sans-serif', color: '#ffffff', gap: 14 },
+  ])
+
+  // Señuelo (y 388): 24→18 px y "…" dentro del círculo.
   if (state && state.lure) {
-    ctx.fillStyle = accent
-    ctx.font = 'bold 18px sans-serif'
-    ctx.fillText(fitText(ctx, String(state.lure), 250), c, 390)
+    ctx.fillStyle = lureColor
+    ctx.fillText(fitFont(ctx, String(state.lure), Math.min(270, safeWidth(388) - 8), 24, 18), C, 388)
   }
   if (w && w.stale) {
     ctx.fillStyle = '#fb923c'
     ctx.font = 'bold 13px sans-serif'
-    ctx.fillText('SIN RED', c, 414)
+    ctx.fillText('SIN RED', C, 418)
   }
 }

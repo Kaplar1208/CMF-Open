@@ -1,5 +1,15 @@
 package dev.cmfcompanion.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.cmfcompanion.apps.AndroidLocation
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -178,6 +188,7 @@ private fun AppRow(e: AppEntry, running: Boolean, onClick: () -> Unit) {
                 m.version,
                 if (e.bundled) "incluida" else "instalada",
                 if ("network" in m.permissions) "usa internet" else null,
+                if ("location" in m.permissions) "usa ubicación" else null,
             )
             Text(tags.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
         }
@@ -225,6 +236,7 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
                 style = MaterialTheme.typography.labelSmall,
             )
         }
+        if ("location" in m.permissions) item { LocationCard() }
         if (m.buttons.isNotEmpty()) item {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
@@ -296,4 +308,56 @@ internal fun text(v: JsonElement?): String {
     val p = v as? JsonPrimitive ?: return ""
     p.booleanOrNull?.let { return it.toString() }
     return p.contentOrNull ?: ""
+}
+
+/**
+ * Location for apps with permissions: ['location']. Two steps, as Android requires: location
+ * while in use, then "Permitir todo el tiempo" (the apps run in the service with the screen off).
+ */
+@Composable
+private fun LocationCard() {
+    val ctx = LocalContext.current
+    var fg by remember { mutableStateOf(AndroidLocation.foreground(ctx)) }
+    var bg by remember { mutableStateOf(AndroidLocation.background(ctx)) }
+    val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        bg = AndroidLocation.background(ctx)
+    }
+    val fgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        fg = AndroidLocation.foreground(ctx)
+        bg = AndroidLocation.background(ctx)
+    }
+    // Back from the system settings page: read the permissions again.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                fg = AndroidLocation.foreground(ctx)
+                bg = AndroidLocation.background(ctx)
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Ubicación", style = MaterialTheme.typography.titleSmall)
+            Text(
+                when {
+                    fg && bg -> "Permitida siempre: la app usa la ubicación del teléfono."
+                    fg -> "Solo con la app abierta: con la pantalla apagada no se actualiza. Elige «Permitir todo el tiempo»."
+                    else -> "Sin permiso: la app usa la latitud y longitud de los ajustes."
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!fg) {
+                Button(onClick = {
+                    fgLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+                }) { Text("Permitir ubicación") }
+            } else if (!bg && Build.VERSION.SDK_INT >= 29) {
+                Button(onClick = { bgLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }) {
+                    Text("Permitir todo el tiempo")
+                }
+            }
+        }
+    }
 }
