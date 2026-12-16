@@ -8,6 +8,7 @@ import dev.cmfcompanion.runtime.face.DataHub
 import dev.cmfcompanion.watch.WatchHub
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -90,7 +91,7 @@ object FaceManager {
     }
 
     /** Puts [id] on the watch now and keeps it up to date. Throws when it cannot draw or upload. */
-    suspend fun activate(id: String) {
+    suspend fun activate(id: String) = withContext(Dispatchers.Default) {
         repo.activeId = id
         repo.uploadedHash = null
         refreshState()
@@ -108,7 +109,11 @@ object FaceManager {
      * What the watch would show for [id] with [settings] (RGB565, round mask), without uploading,
      * with an approximation of the watch's own clock at [clock] on top.
      */
-    suspend fun preview(id: String, settings: Map<String, JsonElement>? = null, clock: ClockPlacement? = null): Bitmap {
+    // Off the main thread: QuickJS and drawing take up to a second (the UI froze with "ANR Warning").
+    suspend fun preview(id: String, settings: Map<String, JsonElement>? = null, clock: ClockPlacement? = null): Bitmap =
+        withContext(Dispatchers.Default) { previewNow(id, settings, clock) }
+
+    private suspend fun previewNow(id: String, settings: Map<String, JsonElement>?, clock: ClockPlacement?): Bitmap {
         val (entry, src) = repo.find(id) ?: error("no face with id $id")
         val now = System.currentTimeMillis()
         val r = FaceRenderer.render(src, settings ?: repo.settings(id), now, data.snapshot())
