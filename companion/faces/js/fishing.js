@@ -1,17 +1,18 @@
 // Carátula de pesca para CMF Companion. Dibuja lo que publica la app de pesca
 // (companion/apps/fishing.js) con watch.publish('state', …): clima, capturas de hoy y señuelo.
 // El teléfono la vuelve a dibujar y a subir cuando esos datos cambian.
-// La franja de arriba (y≈60–170) queda libre: ahí pinta el reloj su propia hora.
+// La franja de arriba (y≈60–170) queda libre: ahí pinta el reloj su propia hora y fecha (estilo 4,
+// el más compacto; los estilos 0–3 son mucho más grandes y tapan los datos).
 
 export const face = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.0.0',
+  version: '1.1.0',
   author: 'CMF Companion',
   description: 'Presión y su tendencia, viento, temperatura, luna, capturas de hoy y el señuelo actual.',
   tags: ['live', 'fishing', 'weather'],
   live: 'Clima y capturas de la app de pesca',
-  clock: { style: 0, x: 113, y: 66, color: '#ffffff' },
+  clock: { style: 4, x: 166, y: 92, color: '#ffffff' },
   settings: [
     { key: 'accent', label: 'Color de etiquetas', type: 'color', default: '#22d3ee' },
     { key: 'warm', label: 'Color de valores', type: 'color', default: '#facc15' },
@@ -21,8 +22,6 @@ export const face = {
 
 const SYNODIC = 29.530588853
 const REF_NEW_MOON = Date.UTC(2000, 0, 6, 18, 14)
-const DAYS = ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB']
-const MONTHS = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC']
 
 function moonOf(ms) {
   const days = (ms - REF_NEW_MOON) / 86400000
@@ -125,11 +124,6 @@ export default function draw(ctx, env) {
 
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-
-  // Fecha bajo la hora del reloj.
-  ctx.fillStyle = '#94a3b8'
-  ctx.font = 'bold 18px sans-serif'
-  ctx.fillText(`${DAYS[now.getDay()]} ${now.getDate()} ${MONTHS[now.getMonth()]}`, c, 186)
 
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)'
   ctx.lineWidth = 2

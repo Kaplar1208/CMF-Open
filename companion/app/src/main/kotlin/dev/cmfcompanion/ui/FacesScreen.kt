@@ -225,7 +225,7 @@ private fun FaceDetail(e: FaceEntry, active: Boolean, onBack: () -> Unit, onChan
 
     LaunchedEffect(m.id, previewKey) {
         message = null
-        preview = runCatching { FaceManager.preview(m.id, collect()) }
+        preview = runCatching { FaceManager.preview(m.id, collect(), clockOf()) }
             .onFailure { message = "No se pudo dibujar: ${it.message}" }
             .getOrNull()
     }
@@ -259,7 +259,7 @@ private fun FaceDetail(e: FaceEntry, active: Boolean, onBack: () -> Unit, onChan
                 }
             }
             Text(
-                "La hora la dibuja el reloj encima, en la posición de abajo.",
+                "La hora la dibuja el reloj; aquí se ve aproximada. Muévela abajo y pulsa Vista previa.",
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             )
@@ -290,7 +290,7 @@ private fun FaceDetail(e: FaceEntry, active: Boolean, onBack: () -> Unit, onChan
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Estilo")
                 for (i in 0..4) {
-                    FilterChip(selected = clock["style"] == i.toString(), onClick = { clock["style"] = i.toString() }, label = { Text("$i") })
+                    FilterChip(selected = clock["style"] == i.toString(), onClick = { clock["style"] = i.toString(); previewKey++ }, label = { Text("$i") })
                 }
             }
         }

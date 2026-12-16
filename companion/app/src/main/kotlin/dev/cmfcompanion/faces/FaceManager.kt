@@ -3,6 +3,7 @@ package dev.cmfcompanion.faces
 import android.content.Context
 import android.graphics.Bitmap
 import dev.cmfcompanion.core.Session
+import dev.cmfcompanion.runtime.face.ClockPlacement
 import dev.cmfcompanion.runtime.face.DataHub
 import dev.cmfcompanion.watch.WatchHub
 import kotlinx.coroutines.CoroutineScope
@@ -103,11 +104,16 @@ object FaceManager {
         _state.value = FacesState()
     }
 
-    /** What the watch would show for [id] with [settings] (RGB565, round mask), without uploading. */
-    suspend fun preview(id: String, settings: Map<String, JsonElement>? = null): Bitmap {
-        val (_, src) = repo.find(id) ?: error("no face with id $id")
-        val r = FaceRenderer.render(src, settings ?: repo.settings(id), System.currentTimeMillis(), data.snapshot())
-        return r.preview().also { r.bitmap.recycle() }
+    /**
+     * What the watch would show for [id] with [settings] (RGB565, round mask), without uploading,
+     * with an approximation of the watch's own clock at [clock] on top.
+     */
+    suspend fun preview(id: String, settings: Map<String, JsonElement>? = null, clock: ClockPlacement? = null): Bitmap {
+        val (entry, src) = repo.find(id) ?: error("no face with id $id")
+        val now = System.currentTimeMillis()
+        val r = FaceRenderer.render(src, settings ?: repo.settings(id), now, data.snapshot())
+        val shown = r.preview().also { r.bitmap.recycle() }
+        return ClockOverlay.draw(shown, clock ?: repo.clock(entry.manifest), now).also { shown.recycle() }
     }
 
     private suspend fun refreshState() {
