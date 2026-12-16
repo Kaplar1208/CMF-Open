@@ -12,7 +12,7 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.2.0',
+  version: '1.2.1',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
@@ -369,6 +369,7 @@ let weather = null
 let lastFetch = 0
 
 let autoPlace = null // [lat, lon] del teléfono, si hay
+let warnedNoFix = false
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0)
 const useAuto = (watch) => watch.settings.autoLocation !== false && typeof watch.location === 'function'
@@ -391,7 +392,8 @@ async function locate(watch) {
       // 3 decimales (~100 m): de sobra para el clima y no guarda la posición exacta.
       autoPlace = [Math.round(p.lat * 1000) / 1000, Math.round(p.lon * 1000) / 1000]
       watch.storage.set('autoPlace', autoPlace)
-    } else if (!autoPlace) {
+    } else if (!autoPlace && !warnedNoFix) {
+      warnedNoFix = true
       watch.log('ubicación: el teléfono no dio posición; uso la de los ajustes')
     }
   } catch (e) {
@@ -516,7 +518,13 @@ export default {
 
   async tick(watch) {
     const every = Math.max(1, num(watch.settings.refreshMin) || 15) * 60000
+    // Sin posición automática todavía (p. ej. el permiso se dio después de arrancar):
+    // se reintenta cada tick en vez de esperar a la siguiente vuelta del clima.
     if (Date.now() - lastFetch >= every) await refreshWeather(watch)
+    else if (useAuto(watch) && !autoPlace) {
+      await locate(watch)
+      if (autoPlace) await refreshWeather(watch)
+    }
     // El día cambia a medianoche: el contador de hoy se recalcula al dibujar.
     await render(watch)
     await sync(watch)
