@@ -12,21 +12,26 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.2.1',
+  version: '1.3.0',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
   tickInterval: 60,
   permissions: ['network', 'location'],
   tags: ['outdoors'],
-  buttons: { next: 'Señuelo siguiente', prev: 'Señuelo anterior', play: 'Registrar captura', pause: 'Registrar captura' },
+  buttons: { play: 'Registrar captura', pause: 'Registrar captura' },
   settings: [
     {
       key: 'lures',
-      label: 'Señuelos (uno por línea)',
-      type: 'textarea',
+      label: 'Señuelos',
+      type: 'list',
+      select: 'lure',
+      help: 'Marca el que estás usando; nombres cortos se leen mejor en el reloj',
       default: 'Senko Negro/Rojo (Texas)\nSenko Verde (Wacky)\nJig\nCrankbait',
     },
+    { key: 'lure', label: 'Señuelo actual', type: 'number', default: 0 },
+    { key: 'lureMenu', label: 'Señuelos en Contactos del reloj', type: 'boolean', default: true, help: 'Reemplaza la lista de contactos del reloj mientras la app corre' },
+    { key: 'stayPut', label: 'Modo fijo en el spot', type: 'boolean', default: false, help: 'La táctica dice cómo trabajar el agua, no a qué orilla ir' },
     { key: 'autoLocation', label: 'Ubicación automática', type: 'boolean', default: true, help: 'El clima del sitio donde está el teléfono' },
     { key: 'lat', label: 'Latitud', type: 'number', default: 0, help: 'Si no hay ubicación automática; en grados (p. ej. 19.43)' },
     { key: 'lon', label: 'Longitud', type: 'number', default: 0, help: 'En grados, negativa al oeste (p. ej. -99.13)' },
@@ -122,11 +127,11 @@ export function activityLevel(w, window) {
   return 'MODERADA'
 }
 
-/** Táctica sugerida (corta, para la carátula). */
-export function tacticHint(w, window) {
+/** Táctica sugerida (corta, para la carátula). En modo fijo no manda a cambiar de orilla. */
+export function tacticHint(w, window, stayPut = false) {
   const wind = Number(w.wind_kmh)
   const temp = Number(w.temp_c)
-  if (wind >= 10 && wind <= 25) return 'ORILLA VIENTO'
+  if (!stayPut && wind >= 10 && wind <= 25) return 'ORILLA VIENTO'
   if (temp < 18 || w.trend === 'up_fast' || w.trend === 'down_fast' || (window === 'day' && temp > 29)) return 'FONDO / LENTO'
   if (window === 'golden' && wind < 12 && temp >= 18) return 'SUPERFICIE / MEDIA'
   return 'MEDIA AGUA'
@@ -238,11 +243,11 @@ export function catchSolunar(sol, now = Date.now()) {
 }
 
 /** Todo lo táctico junto, calculado al dibujar (la ventana horaria cambia sin pedir clima). */
-export function tactics(w, now = Date.now()) {
+export function tactics(w, now = Date.now(), stayPut = false) {
   if (!w) return null
   const window = timeWindow(now, w.sunrise_ms, w.sunset_ms)
   const activity = activityLevel(w, window)
-  return { window, activity, color: ACTIVITY_COLORS[activity], tactic: tacticHint(w, window), trend_label: w.trend_label }
+  return { window, activity, color: ACTIVITY_COLORS[activity], tactic: tacticHint(w, window, stayPut), trend_label: w.trend_label }
 }
 
 export function cardinal(deg) {
@@ -402,6 +407,16 @@ async function locate(watch) {
 }
 const catches = (watch) => watch.storage.get('catches', [])
 
+/** Filas para Contactos: los señuelos (el actual con ▶) y cuántas capturas lleva hoy cada uno. */
+export function lureRows(list, current, all, ms = Date.now()) {
+  const day = isoLocal(ms).slice(0, 10)
+  const today = all.filter((c) => String(c.timestamp || '').slice(0, 10) === day)
+  return list.slice(0, 20).map((name, i) => {
+    const n = today.filter((c) => c.lure === name).length
+    return [fit(`${i === current ? '▶ ' : ''}${name}`, 32), n ? `${n} cap. hoy` : '']
+  })
+}
+
 export function lines(lure, today, w, placeSet = true, sol = null, tac = null) {
   const suffix = ` | ${today}`
   const l1 = fit(`${fit(lure, MUSIC_MAX - enc.encode(suffix).length)}${suffix}`, MUSIC_MAX)
@@ -417,7 +432,7 @@ export function lines(lure, today, w, placeSet = true, sol = null, tac = null) {
 async function render(watch) {
   const today = countToday(catches(watch))
   const sol = solunarStatus(currentSolunar(watch))
-  const tac = tactics(weather)
+  const tac = tactics(weather, Date.now(), watch.settings.stayPut === true)
   const [l1, l2] = lines(lures[idx], today, weather, hasPlace(watch), sol, tac)
   // Datos para la carátula de pesca (companion/faces/js/fishing.js). Solo existe en CMF Companion.
   if (typeof watch.publish === 'function') {
@@ -432,6 +447,7 @@ async function render(watch) {
     })
   }
   await watch.status(l1, l2)
+  if (watch.settings.lureMenu !== false) await watch.menu(lureRows(lures, idx, catches(watch)))
   if (weather) {
     await watch.ticker(`${Math.round(weather.pressure_hpa)} hPa${weather.trend_arrow} ${weather.wind_cardinal}`, weather.temp_c)
   }
@@ -489,7 +505,8 @@ export default {
       .map((s) => s.trim())
       .filter(Boolean)
     if (!lures.length) lures = ['Señuelo']
-    idx = Math.min(Math.max(0, watch.storage.get('lureIdx', 0)), lures.length - 1)
+    // El señuelo actual se elige en el teléfono (ajuste `lure`, lo marca el editor de la lista).
+    idx = Math.min(Math.max(0, Math.trunc(num(watch.settings.lure))), lures.length - 1)
     autoPlace = watch.storage.get('autoPlace', null)
     const cached = watch.storage.get('weather', null)
     weather = cached ? { ...cached, stale: true } : null
@@ -499,11 +516,7 @@ export default {
   },
 
   async onButton(watch, button) {
-    if (button === 'next' || button === 'prev') {
-      idx = (idx + (button === 'next' ? 1 : lures.length - 1)) % lures.length
-      watch.storage.set('lureIdx', idx)
-      await render(watch)
-    } else if (button === 'play' || button === 'pause') {
+    if (button === 'play' || button === 'pause') {
       const [lat, lon] = place(watch)
       const c = { ...makeCatch(lures[idx], lat, lon, weather), ...catchSolunar(currentSolunar(watch)) }
       const all = catches(watch)

@@ -46,6 +46,7 @@ class FishingAppTest {
         "lat" to JsonPrimitive(10.5),
         "lon" to JsonPrimitive(-20.25),
         "lures" to JsonPrimitive("Jig\nCrankbait"),
+        "lure" to JsonPrimitive(1),
         "supabaseUrl" to JsonPrimitive("https://db.example.test/"),
         "supabaseKey" to JsonPrimitive("k123"),
     )
@@ -59,10 +60,11 @@ class FishingAppTest {
         val host = AppHost(source, screen, storage, http = net, savedSettings = settings, log = log.fn)
         host.start()
         until { screen.calls.any { it.startsWith("ticker") } }
-        assertEquals("status Jig | 0 | 1013 hPa↑ | 13 km/h", noWindow(screen.last("status")))
+        assertEquals("status Crankbait | 0 | 1013 hPa↑ | 13 km/h", noWindow(screen.last("status")))
+        assertEquals("menu 2", screen.last("menu"))
+        assertEquals(SettingType.LIST, host.manifest.settings.first { it.key == "lures" }.type)
         assertEquals("ticker 1013 hPa↑ S 21", screen.last("ticker"))
 
-        host.press("next")
         host.press("play")
         until { screen.calls.any { it.startsWith("card") } && net.posts.isNotEmpty() }
         assertEquals("card Captura #1 | Captura #1 guardada (Crankbait)", screen.last("card"))
@@ -90,7 +92,6 @@ class FishingAppTest {
         assertTrue(body.all { "synced" !in (it as JsonObject) })
         val after = Json.parseToJsonElement(storage.data["fishing"]!!["catches"]!!) as JsonArray
         assertTrue(after.all { (it as JsonObject)["synced"]!!.jsonPrimitive.boolean })
-        assertEquals("1", storage.data["fishing"]!!["lureIdx"])
         assertEquals(emptyList(), log.errors())
     }
 

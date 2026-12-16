@@ -5,13 +5,14 @@
 //   y 35–165  libre para la hora del reloj (estilo 2 en x 80, y 40: los estilos 0, 1 y 4 son
 //             verticales en el Watch 3 Pro y tapan los datos)
 //   y 175–285 presión (valor, flecha, tendencia en palabras) | viento y temperatura
-//   y 304     barra táctica: VENTANA MAYOR/MENOR · TÁCTICA, PRÓX. VENTANA 45m o ACTIVIDAD · TÁCTICA
-//   y 345     luna y capturas de hoy · y 388 señuelo (24→18 px y "…" si no cabe)
+//   y 287     etiqueta de la ventana solunar (VENTANA MAYOR/MENOR o VENTANA 45m) sobre la línea
+//   y 318     barra táctica, siempre: ● ACTIVIDAD · TÁCTICA
+//   y 354     luna y capturas de hoy · y 390 señuelo (22→16 px y "…" si no cabe)
 
 export const face = {
   id: 'fishing',
   name: 'Pesca',
-  version: '2.1.0',
+  version: '2.2.0',
   author: 'CMF Companion',
   description: 'Presión y su tendencia, viento, temperatura, actividad y táctica sugerida, ventana solunar, luna, capturas de hoy y señuelo.',
   tags: ['live', 'fishing', 'weather'],
@@ -132,10 +133,9 @@ function row(ctx, cx, y, parts) {
   ctx.textAlign = 'center'
 }
 
-function pill(ctx, cx, y, text, bg, fg) {
-  text = fitFont(ctx, text, safeWidth(y) - 56, 20, 14)
-  const w = ctx.measureText(text).width + 28
-  const h = 32
+function pill(ctx, cx, y, text, bg, fg, px = 20, h = 32) {
+  text = fitFont(ctx, text, safeWidth(y) - 56, px, Math.min(px, 13))
+  const w = ctx.measureText(text).width + 24
   ctx.beginPath()
   if (ctx.roundRect) ctx.roundRect(cx - w / 2, y - h / 2, w, h, h / 2)
   else ctx.rect(cx - w / 2, y - h / 2, w, h)
@@ -188,8 +188,8 @@ export default function draw(ctx, env) {
   ctx.lineTo(size - 82, 175)
   ctx.moveTo(C, 186)
   ctx.lineTo(C, 276)
-  ctx.moveTo(96, 285)
-  ctx.lineTo(size - 96, 285)
+  ctx.moveTo(96, 287)
+  ctx.lineTo(size - 96, 287)
   ctx.stroke()
 
   const left = C - 76
@@ -231,15 +231,17 @@ export default function draw(ctx, env) {
     ctx.fillText('—', right, 232)
   }
 
-  // Barra táctica (y 304): la ventana solunar manda; si no, actividad · táctica.
-  const barY = 304
-  if (sol && (sol.state === 'major' || sol.state === 'minor')) {
-    // Dentro de la ventana: el aviso y la táctica del momento.
-    pill(ctx, C, barY, t ? `${sol.label} · ${t.tactic}` : sol.label, sol.state === 'major' ? '#4ade80' : '#a3e635', '#052e16')
-  } else if (sol && sol.state === 'soon') {
-    ctx.fillStyle = '#facc15'
-    ctx.fillText(fitFont(ctx, sol.label, safeWidth(barY) - 40, 20, 16), C, barY)
-  } else if (t) {
+  // Ventana solunar: etiqueta compacta sobre la línea de abajo del bloque central (y 287).
+  if (sol && sol.state !== 'none' && sol.label) {
+    const inside = sol.state === 'major' || sol.state === 'minor'
+    const label = inside ? sol.label : sol.label.replace('PRÓX. ', '')
+    const bgc = sol.state === 'major' ? '#4ade80' : sol.state === 'minor' ? '#a3e635' : '#1e293b'
+    pill(ctx, C, 287, label, bgc, inside ? '#052e16' : '#facc15', 14, 22)
+  }
+
+  // Barra táctica (y 318): siempre la actividad y la táctica (ritmo y profundidad).
+  const barY = 318
+  if (t) {
     ctx.fillStyle = t.color || '#facc15'
     ctx.fillText(fitFont(ctx, `● ${t.activity} · ${t.tactic}`, safeWidth(barY) - 40, 20, 15), C, barY)
   } else {
@@ -248,21 +250,19 @@ export default function draw(ctx, env) {
     ctx.fillText(fitFont(ctx, why, safeWidth(barY) - 40, 17, 14, '600'), C, barY)
   }
 
-  // Luna y capturas (y 345), en blanco para leerse al sol.
+  // Luna y capturas (y 354), en blanco para leerse al sol.
   const moon = moonOf(now.getTime())
   const today = state ? Number(state.today) || 0 : 0
-  row(ctx, C, 345, [
-    { text: 'MM', font: 'bold 20px sans-serif', color: warm, draw: (x, wd) => drawMoon(ctx, x + wd / 2, 345, 12, moon.phase, '#facc15') },
+  row(ctx, C, 354, [
+    { text: 'MM', font: 'bold 20px sans-serif', color: warm, draw: (x, wd) => drawMoon(ctx, x + wd / 2, 354, 12, moon.phase, '#facc15') },
     { text: `${moon.pct}%`, font: 'bold 20px sans-serif', color: '#ffffff', gap: 8 },
     { text: '·', font: 'bold 20px sans-serif', color: '#64748b', gap: 14 },
     { text: `${today} cap.`, font: 'bold 20px sans-serif', color: '#ffffff', gap: 14 },
   ])
 
-  // Señuelo (y 388): 24→18 px y "…" dentro del círculo.
-  if (state && state.lure) {
-    ctx.fillStyle = lureColor
-    ctx.fillText(fitFont(ctx, String(state.lure), Math.min(270, safeWidth(388) - 8), 24, 18), C, 388)
-  }
+  // Señuelo (y 390): de 22 a 16 px y "…" solo si aun así no cabe; "--" sin datos.
+  ctx.fillStyle = state && state.lure ? lureColor : '#64748b'
+  ctx.fillText(fitFont(ctx, state && state.lure ? String(state.lure) : '--', safeWidth(390) - 8, 22, 16), C, 390)
   if (w && w.stale) {
     ctx.fillStyle = '#fb923c'
     ctx.font = 'bold 13px sans-serif'

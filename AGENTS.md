@@ -75,6 +75,16 @@ Fase 4 en la rama `companion/phase4` (2026-12-16), sin probar aún en hardware. 
   - Carátula `fishing` 2.0.0, con el layout de la spec:
     - Franja 35–165 libre para la hora, que pasa a estilo 2 en x 80, y 40. Si el usuario guardó otra posición, se queda la suya: «Hora en su sitio original» la restablece.
     - Bloque 175–285; barra táctica en y 304, donde la ventana solunar manda (cápsula verde dentro de ventana); luna y capturas en blanco en y 345; señuelo en y 388 en crema, de 24 a 18 px y con "…" si no cabe. Todo el texto va dentro del radio de 200 px.
+- Señuelos desde el teléfono (2026-12-16, APK `cmf-companion-fase4h.apk`, sin probar aún en el reloj):
+  - Tipo de ajuste `list`, una extensión nuestra que la web no conoce. El valor es un texto con un elemento por línea, compatible con el `textarea` anterior. El teléfono lo edita como lista (`ui/ListSetting.kt`): agregar, renombrar tocando el nombre, ↑ ↓ y ✕.
+  - Con `select: '<key>'`, el editor marca el elemento actual y guarda su índice en ese ajuste numérico, que el formulario oculta. El manifest falla si ese ajuste no existe o no es numérico. Elegir el actual guarda y reinicia la app al momento si está corriendo.
+  - App de pesca 1.3.0:
+    - El señuelo actual sale del ajuste `lure`. Anterior y siguiente ya no hacen nada; play y pausa registran la captura.
+    - Contactos del reloj (`lureMenu`, activo por defecto): los señuelos, el actual con ▶, y las capturas de hoy de cada uno. **Reemplaza los contactos reales del reloj.**
+    - «Modo fijo en el spot» (`stayPut`) quita la regla ORILLA VIENTO: la táctica cae en FONDO / LENTO, SUPERFICIE / MEDIA o MEDIA AGUA.
+    - La ubicación se reintenta en cada tick hasta obtenerla. El log de fase4f mostró que el permiso se había dado después del primer intento.
+  - Carátula 2.2.0 (sugerencia de Gemini): la barra táctica (y 318) muestra siempre la actividad y la táctica. La ventana solunar es una etiqueta compacta sobre la línea de y 287: verde con VENTANA MAYOR/MENOR, o «VENTANA 45m» en amarillo sobre gris. El señuelo va de 22 a 16 px y muestra «--» sin datos.
+- AOD: la carátula de foto no controla el AOD. Solo una carátula estructurada tiene capa AOD (tag 0x22, `docs/09-structured-dials.md`). El usuario lo dejó para después.
 - Cuidado: `[IO.File]::WriteAllText` con un `$t` nulo (por ejemplo, si `ReadAllText` falló por una ruta relativa al cwd de .NET) deja el archivo vacío; pasó con `faces/build.gradle.kts` y se restauró con git.
 
 Otros hallazgos del análisis: `stretch.js`, `journal.js` y `bpm.js` llaman `watch.notify`/`watch.vibrate`, que no existen en el SDK; el login del TS (`POLL + "CMF App Store"`) y el de Python (`0xA5 + "CMF Watch 3 Pro"`) difieren; 13 carátulas usan `Math.random` en vez de `env.random`.

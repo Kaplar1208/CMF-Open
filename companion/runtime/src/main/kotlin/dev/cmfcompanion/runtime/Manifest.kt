@@ -13,7 +13,12 @@ import kotlinx.serialization.json.doubleOrNull
 /** Button names an app may describe in `manifest.buttons` (web/src/lib/apps/manifest.ts). */
 val BUTTONS = setOf("play", "pause", "next", "prev", "vol_up", "vol_down", "find_phone")
 
-enum class SettingType { TEXT, NUMBER, TEXTAREA, BOOLEAN, COLOR }
+/**
+ * `list` is our extension: a text with one item per line that the phone edits as a list (add,
+ * rename, delete, reorder). With `select: '<key>'` the phone also marks one item as current and
+ * saves its index in that other (number) setting, which the form then hides.
+ */
+enum class SettingType { TEXT, NUMBER, TEXTAREA, BOOLEAN, COLOR, LIST }
 
 data class SettingSpec(
     val key: String,
@@ -21,6 +26,7 @@ data class SettingSpec(
     val type: SettingType,
     val default: JsonElement?,
     val help: String?,
+    val select: String? = null,
 )
 
 /**
@@ -136,7 +142,7 @@ internal fun parseSettings(arr: JsonArray?, prefix: String, errors: MutableList<
             SettingType.entries.firstOrNull { it.name.equals(t, ignoreCase = true) }
         }
         if (o == null || key.isNullOrBlank() || type == null) {
-            errors += "$prefix.settings[$i] needs key and type (text|number|textarea|boolean|color)"
+            errors += "$prefix.settings[$i] needs key and type (text|number|textarea|boolean|color|list)"
         } else {
             settings += SettingSpec(
                 key = key,
@@ -144,7 +150,13 @@ internal fun parseSettings(arr: JsonArray?, prefix: String, errors: MutableList<
                 type = type,
                 default = o["default"],
                 help = (o["help"] as? JsonPrimitive)?.contentOrNull,
+                select = if (type == SettingType.LIST) (o["select"] as? JsonPrimitive)?.contentOrNull else null,
             )
+        }
+    }
+    settings.filter { it.select != null }.forEach { l ->
+        if (settings.none { it.key == l.select && it.type == SettingType.NUMBER }) {
+            errors += "$prefix.settings: ${l.key}.select must name a number setting (${l.select})"
         }
     }
     return settings

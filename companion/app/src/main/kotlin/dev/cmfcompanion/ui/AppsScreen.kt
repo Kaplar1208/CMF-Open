@@ -219,6 +219,21 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
         }
     }
 
+    fun saveAndStart() {
+        repo.saveSettings(m.id, collect())
+        scope.launch {
+            message = try {
+                AppManager.start(m.id)
+                if (running) "Reiniciada con los ajustes nuevos" else "En el reloj"
+            } catch (ex: Exception) {
+                "No arrancó: ${ex.message}"
+            }
+        }
+    }
+
+    // Number settings that a list uses for its current item: the list editor sets them.
+    val selectTargets = m.settings.mapNotNull { it.select }.toSet()
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -247,8 +262,24 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
         }
         if (m.settings.isNotEmpty()) {
             item { Text("Ajustes", style = MaterialTheme.typography.titleMedium) }
-            items(m.settings, key = { it.key }) { s ->
+            items(m.settings.filter { it.key !in selectTargets }, key = { it.key }) { s ->
                 when (s.type) {
+                    SettingType.LIST -> ListSetting(
+                        label = s.label,
+                        help = s.help,
+                        text = values[s.key].orEmpty(),
+                        selected = s.select?.let { k -> values[k]?.toDoubleOrNull()?.toInt() ?: 0 },
+                        onChange = { t, sel ->
+                            values[s.key] = t
+                            val k = s.select
+                            if (k != null && sel != null) values[k] = sel.toString()
+                        },
+                        // Choosing the current item applies at once: it is the quick action.
+                        onSelect = { i ->
+                            values[s.select!!] = i.toString()
+                            if (running) saveAndStart() else repo.saveSettings(m.id, collect())
+                        },
+                    )
                     SettingType.BOOLEAN -> Row(verticalAlignment = Alignment.CenterVertically) {
                         Switch(checked = values[s.key] == "true", onCheckedChange = { values[s.key] = it.toString() })
                         Text("  ${s.label}")
@@ -272,17 +303,7 @@ private fun AppDetail(e: AppEntry, running: Boolean, onBack: () -> Unit, onChang
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    repo.saveSettings(m.id, collect())
-                    scope.launch {
-                        message = try {
-                            AppManager.start(m.id)
-                            if (running) "Reiniciada con los ajustes nuevos" else "En el reloj"
-                        } catch (ex: Exception) {
-                            "No arrancó: ${ex.message}"
-                        }
-                    }
-                }) { Text(if (running) "Guardar y reiniciar" else "Guardar y ejecutar") }
+                Button(onClick = { saveAndStart() }) { Text(if (running) "Guardar y reiniciar" else "Guardar y ejecutar") }
                 if (running) OutlinedButton(onClick = { scope.launch { AppManager.stop(); message = "Detenida" } }) { Text("Detener") }
             }
         }
