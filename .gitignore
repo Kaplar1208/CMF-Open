@@ -9,3 +9,6 @@ build/
 *.fw
 third_party/
 *.apk
+custom/fishing/data/
+custom/fishing/out/
+custom/fishing/.env

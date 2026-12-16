@@ -1,0 +1,18 @@
+{
+  "lat": 25.70,
+  "lon": -99.25,
+  "lures": [
+    "Senko Negro/Rojo (Texas)",
+    "Senko Verde (Wacky)",
+    "Jig",
+    "Crankbait"
+  ],
+  "weather_refresh_min": 15,
+  "watchface": {
+    "style": 0,
+    "x": 56,
+    "y": 77,
+    "color": "FFFF"
+  },
+  "data_dir": "data"
+}
