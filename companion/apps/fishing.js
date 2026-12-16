@@ -12,7 +12,7 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.5.0',
+  version: '1.6.0',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
@@ -223,9 +223,10 @@ export function solunar(lat, lon, now = Date.now()) {
 /**
  * Lo solunar, simplificado para la muñeca: dentro de una ventana, "VENTANA MAYOR"/"MENOR";
  * si la próxima empieza en ≤ 90 min, "PRÓX. VENTANA 45m" (en pasos de 15 min, para no
- * volver a subir la carátula cada minuto); si no, null y la barra muestra la táctica.
+ * volver a subir la carátula cada minuto); si no, la próxima con su hora: "MAYOR 14:20".
+ * `offsetSec` es el desfase UTC del sitio (Open-Meteo); sin él usa la hora local del teléfono.
  */
-export function solunarStatus(sol, now = Date.now()) {
+export function solunarStatus(sol, now = Date.now(), offsetSec = null) {
   if (!sol) return null
   if (sol.current) {
     return { state: sol.current.type === 'MAYOR' ? 'major' : 'minor', label: `VENTANA ${sol.current.type}` }
@@ -233,8 +234,21 @@ export function solunarStatus(sol, now = Date.now()) {
   if (sol.next) {
     const min = Math.max(15, Math.ceil((sol.next.start - now) / 60000 / 15) * 15)
     if (min <= 90) return { state: 'soon', label: `PRÓX. VENTANA ${min}m`, minutes: min }
+    const at = clockAt(sol.next.start, offsetSec)
+    return { state: 'later', label: `${sol.next.type} ${at}`, type: sol.next.type, at }
   }
   return { state: 'none', label: null }
+}
+
+/** "14:20": hora local de `ms`, con el desfase del sitio si se conoce. */
+export function clockAt(ms, offsetSec = null) {
+  const two = (n) => String(n).padStart(2, '0')
+  if (Number.isFinite(offsetSec)) {
+    const d = new Date(ms + offsetSec * 1000)
+    return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`
+  }
+  const d = new Date(ms)
+  return `${two(d.getHours())}:${two(d.getMinutes())}`
 }
 
 /**
@@ -303,6 +317,7 @@ export function parseOpenMeteo(payload, now = Date.now()) {
     // "07:05": hora local del sitio de pesca, tal como la da Open-Meteo (para la carátula).
     sunrise: hhmm((daily.sunrise || [])[0]),
     sunset: hhmm((daily.sunset || [])[0]),
+    utc_offset_s: Number.isFinite(offset) ? offset : null,
     wind_kmh: round1(wind),
     wind_dir_deg: round1(dir),
     wind_cardinal: cardinal(dir),
@@ -433,7 +448,7 @@ export function lines(lure, today, w, placeSet = true, sol = null, tac = null) {
 
 async function render(watch) {
   const today = countToday(catches(watch))
-  const sol = solunarStatus(currentSolunar(watch))
+  const sol = solunarStatus(currentSolunar(watch), Date.now(), weather ? weather.utc_offset_s : null)
   const tac = tactics(weather, Date.now(), watch.settings.stayPut === true)
   const [l1, l2] = lines(lures[idx], today, weather, hasPlace(watch), sol, tac)
   // Datos para la carátula de pesca (companion/faces/js/fishing.js). Solo existe en CMF Companion.

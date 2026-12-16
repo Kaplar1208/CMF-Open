@@ -5,7 +5,7 @@
 //   y 35–165  libre para la hora del reloj (estilo 2 en x 80, y 40: los estilos 0, 1 y 4 son
 //             verticales en el Watch 3 Pro y tapan los datos)
 //   y 175–285 presión (valor, flecha, tendencia en palabras) | viento y temperatura
-//   y 287     etiqueta de la ventana solunar (VENTANA MAYOR/MENOR o VENTANA 45m) sobre la línea
+//   y 287     etiqueta de la ventana solunar (VENTANA MAYOR/MENOR, VENTANA 45m o MAYOR 14:20)
 //   y 318     barra táctica, siempre: ● ACTIVIDAD · TÁCTICA
 //   y 354     luna y capturas de hoy · y 390 señuelo (22→16 px y "…" si no cabe)
 //   y 418     ↑ amanecer ↓ atardecer (o SIN RED)
@@ -13,7 +13,7 @@
 export const face = {
   id: 'fishing',
   name: 'Pesca',
-  version: '2.3.0',
+  version: '2.4.0',
   author: 'CMF Companion',
   description: 'Presión y su tendencia, viento, temperatura, actividad y táctica sugerida, ventana solunar, luna, capturas de hoy y señuelo.',
   tags: ['live', 'fishing', 'weather'],
@@ -237,7 +237,9 @@ export default function draw(ctx, env) {
     const inside = sol.state === 'major' || sol.state === 'minor'
     const label = inside ? sol.label : sol.label.replace('PRÓX. ', '')
     const bgc = sol.state === 'major' ? '#4ade80' : sol.state === 'minor' ? '#a3e635' : '#1e293b'
-    pill(ctx, C, 287, label, bgc, inside ? '#052e16' : '#facc15', 14, 22)
+    // Dentro: verde; a ≤ 90 min: amarillo; más lejos: la próxima con su hora, en gris claro.
+    const fg = inside ? '#052e16' : sol.state === 'soon' ? '#facc15' : '#cbd5e1'
+    pill(ctx, C, 287, label, bgc, fg, 14, 22)
   }
 
   // Barra táctica (y 318): siempre la actividad y la táctica (ritmo y profundidad).

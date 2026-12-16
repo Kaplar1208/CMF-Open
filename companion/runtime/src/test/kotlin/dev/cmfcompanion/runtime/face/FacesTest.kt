@@ -73,6 +73,7 @@ class FacesTest {
             "tactic" to """{"state":"none","label":null}""",
             "major" to """{"state":"major","label":"VENTANA MAYOR"}""",
             "soon" to """{"state":"soon","label":"PRÓX. VENTANA 45m","minutes":45}""",
+            "later" to """{"state":"later","label":"MAYOR 14:20","type":"MAYOR","at":"14:20"}""",
         )) {
             val hub = DataHub()
             hub.put("fishing", "state", state(sol))
