@@ -7,7 +7,10 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
+import urllib.error
+
 import face_image
+import fishing_data as data
 import fishing_bot as b
 
 
@@ -44,7 +47,7 @@ class BotTest(unittest.TestCase):
         self.assertEqual(self.bot.chats, {})
         self.bot.handle(msg(f"/start {code}"))
         self.bot.handle(msg(f"/start {code}", chat=8))
-        self.assertEqual(b.Bot(self.api, self.dir.name, None).chats, {"7": "ana"})
+        self.assertEqual(b.Bot(self.api, self.dir.name, None).chats, {"7": {"user": "ana"}})
         self.bot.handle(msg("/salir"))
         self.assertEqual(b.Bot(self.api, self.dir.name, None).chats, {})
 
@@ -56,13 +59,118 @@ class BotTest(unittest.TestCase):
         self.assertEqual(self.bot.chats, {})
 
     def test_sends_text_photo_and_long_text(self):
-        self.bot.chats = {"7": "ana"}
+        self.bot.chats = {"7": {"user": "ana"}}
         self.bot.handle(msg("/prueba"))
         self.assertEqual([m for m, *_ in self.api.sent], ["sendMessage", "sendPhoto", "sendMessage"])
         self.assertEqual(self.api.sent[1][2], b"PNG")
         text = self.api.sent[2][1]["text"]
         for mark in re.finditer(r"\d{3}", text):
             self.assertEqual(int(mark.group()), mark.end())
+
+
+OFF = -6 * 3600
+DAY0 = data.local_ms("2026-12-24T00:00", OFF)
+WEATHER = {"utc_offset_seconds": OFF, "hourly": {"pressure_msl": [1014]},
+           "daily": {"sunrise": ["2026-12-24T07:05"], "sunset": ["2026-12-24T18:04"]},
+           "current": {"pressure_msl": 1013.2, "wind_speed_10m": 12, "wind_direction_10m": 45, "temperature_2m": 21}}
+
+
+class NoticesTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.api, self.now, self.payload, self.fetches = FakeApi(), DAY0 + 20 * data.HOUR, dict(WEATHER), 0
+        self.bot = self.new_bot()
+        self.bot.chats = {"7": {"user": "ana"}}
+
+    def new_bot(self):
+        return b.Bot(self.api, self.dir.name, lambda *a: b"PNG", self.fetch, lambda: self.now)
+
+    def fetch(self, lat, lon):
+        self.fetches += 1
+        if self.payload is None:
+            raise urllib.error.URLError("sin red")
+        return data.parse_weather(self.payload)
+
+    def place(self, lat=20.123456):
+        self.bot.handle({"message": {"chat": {"id": 7, "type": "private"}, "location": {"latitude": lat, "longitude": -100.987654}}})
+
+    def texts(self):
+        out = [f["text"] for m, f, _ in self.api.sent if m == "sendMessage"]
+        self.api.sent.clear()
+        return out
+
+    def run_day(self, hours=24):
+        """Pasa el día minuto a minuto: [(minuto, texto)]."""
+        out = []
+        for _ in range(int(hours * 60)):
+            self.bot.tick()
+            out += [(self.now, t) for t in self.texts()]
+            self.now += data.MIN
+        return out
+
+    def test_place_is_rounded_and_required(self):
+        self.bot.handle(msg("/pescar"))
+        self.assertEqual(self.texts(), [b.ASK_PLACE])
+        self.place()
+        self.assertEqual((self.bot.chats["7"]["lat"], self.bot.chats["7"]["lon"]), (20.12, -100.99))
+        self.assertNotIn("20.123", self.bot.chats_file.read_text())
+        self.assertIn("1013 hPa baja leve · viento 12 NE · 21°C · ACTIVA: orilla viento", self.texts()[1])
+
+    def test_whole_day(self):
+        self.place()
+        self.bot.handle(msg("/pescar mañana"))
+        self.assertIn("mañana, vie 25/12", self.texts()[-1])
+        self.now = DAY0 + 24 * data.HOUR - 30 * data.MIN
+        got = self.run_day(6)
+        self.bot = self.new_bot()  # reiniciar no repite avisos
+        got += self.run_day(24)
+        start = DAY0 + data.DAY
+        self.assertEqual(got[0][0], start + b.MORNING)
+        self.assertTrue(got[0][1].startswith("Hoy: 1013 hPa"))
+        windows = [p for p in data.periods(20.12, -100.99, start, OFF)
+                   if start + b.MORNING < p["start"] and p["start"] - b.BEFORE < start + data.DAY]
+        self.assertGreaterEqual(len(windows), 3)
+        self.assertEqual(len(got), 1 + len(windows))
+        for (at, text), p in zip(got[1:], windows):
+            self.assertLessEqual(p["start"] - at, b.BEFORE)
+            self.assertGreater(p["start"] - at, b.BEFORE - 2 * data.MIN)
+            self.assertTrue(text.startswith(f"{p['type']} {data.clock(p['start'], OFF)}, en 30 min · 1013 hPa"), text)
+        self.assertEqual(self.bot.chats["7"]["days"], [])
+
+    def test_no_notices_unless_asked(self):
+        self.place()
+        self.texts()
+        self.assertEqual(self.run_day(), [])
+        self.bot.handle(msg("/pescar"))
+        self.bot.handle(msg("/cancelar"))
+        self.texts()
+        self.assertEqual(self.run_day(), [])
+
+    def test_pressure_once_and_without_network(self):
+        self.now = DAY0 + 10 * data.HOUR
+        self.place()
+        self.bot.handle(msg("/pescar hoy"))
+        self.texts()
+        self.payload = {**WEATHER, "hourly": {"pressure_msl": [1017]}}
+        got = [t for _, t in self.run_day(5) if t.startswith("PRES")]
+        self.assertEqual(len(got), 1)
+        self.assertIn("PRESIÓN caída brusca: -3.8 hPa en 3 h", got[0])
+        self.payload, before = None, self.fetches
+        got = self.run_day(9)
+        self.assertLessEqual(self.fetches - before, 9 * 12 + 1)
+        self.assertTrue(any("sin datos del clima" in t for _, t in got), got)
+
+    def test_blocked_bot_stops(self):
+        self.now = DAY0 + 6 * data.HOUR
+        self.bot.chats["7"].update(lat=20.12, lon=-100.99, offset=OFF, days=["2026-12-24"])
+        self.api.call = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError("", 403, "", {}, None))
+        self.bot.tick()
+        self.assertEqual(self.bot.chats["7"]["days"], [])
+
+    def test_reads_stage_1_file(self):
+        self.bot.chats_file.write_text('{"7": "ana"}')
+        self.assertEqual(self.new_bot().chats, {"7": {"user": "ana"}})
 
 
 class FaceTest(unittest.TestCase):

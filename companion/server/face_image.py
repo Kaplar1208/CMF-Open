@@ -155,7 +155,8 @@ def render(state, title, subtitle="", now=None):
 
     phase, pct = moon(now)
     c.row(C, 354, [(lambda x: c.moon(x, 354, 12, phase), 24, None, 0), (f"{pct}%", 20, WHITE, 8),
-                   ("·", 20, DIM, 14), (f"{state.get('today') or 0} cap.", 20, WHITE, 14)])
+                   ("·", 20, DIM, 14),
+                   (f"{state['today']} cap." if "today" in state else state.get("moon_name") or "", 20, WHITE, 14)])
     if state.get("lure"):
         c.text(C, 390, *c.fit(state["lure"], safe_width(390) - 8, 22, 14), "#fef08a")
     if w and w.get("sunrise") and w.get("sunset"):
