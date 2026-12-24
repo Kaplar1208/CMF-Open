@@ -1,0 +1,27 @@
+[Unit]
+Description=Bot de Telegram con avisos de pesca
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/fishing-bot/token
+
+[Service]
+User=fishing-bot
+StateDirectory=fishing-bot
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=token:/etc/fishing-bot/token
+ExecStart=/usr/bin/python3 -sE /usr/local/lib/fishing-bot/fishing_bot.py run ${CREDENTIALS_DIRECTORY}/token /var/lib/fishing-bot
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target

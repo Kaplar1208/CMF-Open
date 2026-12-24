@@ -1,0 +1,41 @@
+#!/bin/bash
+# Guarda el token del bot y crea invitaciones de un solo uso.
+#   sudo fishing-bot-setup [usuario de OpenFishing]...   pide el token (si aún no hay) e invita
+#   sudo fishing-bot-setup --token [usuario]...          cambia el token
+set -euo pipefail
+T=/etc/fishing-bot/token; L=/usr/local/lib/fishing-bot/fishing_bot.py; DB=/opt/openfishing/data/openfishing.db
+[ "$(id -u)" = 0 ] || { echo "Usa: sudo fishing-bot-setup"; exit 1; }
+NEW=0; if [ "${1:-}" = --token ]; then NEW=1; shift; fi
+for u in "$@"; do
+  [[ "$u" =~ ^[A-Za-z0-9._@-]+$ ]] && [ "$(sqlite3 -readonly "$DB" "select count(*) from user where username='$u'")" = 1 ] \
+    || { echo "No existe el usuario $u en OpenFishing"; exit 1; }
+done
+umask 077
+install -d -m 700 /etc/fishing-bot
+if [ "$NEW" = 1 ] || [ ! -s "$T" ]; then
+  trap 'rm -f "$T.new"' EXIT
+  while :; do
+    printf 'Pega el token de @BotFather y pulsa Enter (se ven asteriscos): '
+    V=""
+    while IFS= read -rsn1 c; do
+      case "$c" in
+        ''|$'\r') break ;;
+        $'\177'|$'\b') if [ -n "$V" ]; then V=${V%?}; printf '\b \b'; fi ;;
+        [0-9A-Za-z:_-]) V+=$c; printf '*' ;;
+      esac
+    done
+    echo
+    [[ "$V" =~ ^[0-9]+:[0-9A-Za-z_-]{30,}$ ]] || { echo "Eso no parece un token (llegaron ${#V} caracteres). Es como 123456789:AAxxxx…"; continue; }
+    printf '%s\n' "$V" > "$T.new"; V=""
+    if NAME=$(python3 -sE "$L" whoami "$T.new"); then mv "$T.new" "$T"; break; fi
+  done
+  systemctl enable -q fishing-bot; systemctl restart fishing-bot
+else
+  NAME=$(python3 -sE "$L" whoami "$T")
+fi
+echo "Bot: @$NAME"
+for u in "$@"; do
+  CODE=$(cd / && runuser -u fishing-bot -- python3 -sE "$L" invite /var/lib/fishing-bot "$u")
+  printf '\nEnlace para %s (sirve una vez, 7 dias):\nhttps://t.me/%s?start=%s\n' "$u" "$NAME" "$CODE"
+done
+sleep 2; printf '\nServicio: '; systemctl is-active fishing-bot
