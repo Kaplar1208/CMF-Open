@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 
 from PIL import Image, ImageDraw, ImageFont
 
+from fishing_data import jround
+
 SIZE, C, SAFE_R = 466, 233, 200
 S = 2  # se dibuja al doble para que se vea nítido en el teléfono
 FONTS = ("/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Bold.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf")
@@ -35,7 +37,7 @@ def font(px):
 def moon(at):
     """(fase 0–1, % iluminado) en la fecha `at`."""
     phase = ((at - REF_NEW_MOON).total_seconds() / 86400 % SYNODIC) / SYNODIC
-    return phase, round((1 - math.cos(2 * math.pi * phase)) / 2 * 100)
+    return phase, jround((1 - math.cos(2 * math.pi * phase)) / 2 * 100)
 
 
 def safe_width(y):
@@ -127,13 +129,13 @@ def render(state, title, subtitle="", now=None):
     if w:
         trend = w.get("pressure_trend")
         color = {"up": "#4ade80", "down": "#fb923c"}.get(trend, ACCENT)
-        c.row(left, 228, [(str(round(w["pressure_hpa"])), 36, WHITE, 0), ("hPa", 16, GREY, 4),
+        c.row(left, 228, [(str(jround(w["pressure_hpa"])), 36, WHITE, 0), ("hPa", 16, GREY, 4),
                           (lambda x: c.arrow(x, 229, trend, 10, color), 24, None, 4)])
         c.text(left, 264, *c.fit(w.get("trend_label") or "", col, 18, 14), GREY)
-        wind = f"{round(w['wind_kmh'])} km/h"
+        wind = f"{jround(w['wind_kmh'])} km/h"
         c.row(right, 228, [(wind, 24 if c.width(wind, 30) > col - 40 else 30, WARM, 0),
                            (w.get("wind_cardinal") or "", 18, ACCENT, 6)])
-        c.text(right, 264, f"{round(w['temp_c'])}°C", 26, WHITE)
+        c.text(right, 264, f"{jround(w['temp_c'])}°C", 26, WHITE)
     else:
         c.text(left, 232, "—", 22, DIM)
         c.text(right, 232, "—", 22, DIM)
