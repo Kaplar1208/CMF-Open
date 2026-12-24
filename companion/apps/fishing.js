@@ -14,7 +14,7 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.8.0',
+  version: '1.8.1',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
@@ -489,7 +489,8 @@ async function locate(watch) {
 const catches = (watch) => watch.storage.get('catches', [])
 
 const ofConfig = (watch) => {
-  const url = String(watch.settings.ofUrl || '').trim().replace(/\/+$/, '')
+  let url = String(watch.settings.ofUrl || '').trim().replace(/\/+$/, '')
+  if (url && !/^[a-z]+:\/\//i.test(url)) url = `https://${url}` // "openfishing.ejemplo.net" también vale
   const token = String(watch.settings.ofToken || '').trim()
   // El token viaja en la petición: solo por HTTPS.
   return /^https:\/\//i.test(url) && token ? { url, token } : null
@@ -622,6 +623,10 @@ async function sync(watch) {
 export default {
   async start(watch) {
     ofNext = 0
+    // A medio configurar no se conecta: que al menos quede dicho en el registro.
+    if (!ofConfig(watch) && (watch.settings.ofUrl || watch.settings.ofToken)) {
+      watch.log(`OpenFishing sin conectar: ${!watch.settings.ofToken ? 'falta el token' : !watch.settings.ofUrl ? 'falta la dirección' : 'la dirección debe ser https://'}`)
+    }
     useLures(watch, ofConfig(watch) ? watch.storage.get('ofLures', null) : null)
     autoPlace = watch.storage.get('autoPlace', null)
     const cached = watch.storage.get('weather', null)

@@ -187,6 +187,13 @@ class FishingAppTest {
         assertEquals("card Captura #1 | Captura #1 guardada (Free Rig · Senko 5 Verde)", screen.last("card"))
         assertTrue("lure" !in storage.data["fishing"]!!, "the phone list keeps its own current lure")
 
+        // The address without https:// works too.
+        val bare = FakeScreen()
+        AppHost(source, bare, MemStorage(), http = net, savedSettings = of + ("ofUrl" to JsonPrimitive("of.example.test"))).run {
+            start(); until { bare.last("status")?.startsWith("status Jig negro | 0") == true }; stop()
+        }
+        assertEquals("https://of.example.test/api/v1/lures", asked.last().url)
+
         // Without signal: the saved copy and the same lure.
         status = 0
         val offline = FakeScreen()
