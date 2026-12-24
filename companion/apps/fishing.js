@@ -4,7 +4,8 @@
 // Línea 1: "<señuelo> | <capturas de hoy>"; línea 2: "1013 hPa↑ | 12 km/h" (Open-Meteo).
 // Con la dirección y el token de OpenFishing, los señuelos salen de su inventario (GET
 // /api/v1/lures) y se guarda una copia para cuando no hay señal; la lista del teléfono es el respaldo.
-// Las capturas se guardan en watch.storage y, si hay URL y key de Supabase, se suben a la
+// Con OpenFishing, las capturas se suben a su receptor (companion/server/openfishing_watch.py).
+// Las capturas se guardan en watch.storage y, si no hay OpenFishing pero sí URL y key de Supabase, se suben a la
 // tabla `catches` (las pendientes se reintentan en cada tick).
 // Con «Ubicación automática» el clima es el del sitio donde está el teléfono (watch.location(),
 // extensión de CMF Companion); si no hay ubicación, usa la latitud y longitud de los ajustes.
@@ -14,7 +15,7 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.8.1',
+  version: '1.9.0',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
@@ -450,6 +451,7 @@ export function openFishingLures(rows, onlyFavs = true) {
 let lures = []
 let ofLures = null // [{ id, name, rig? }] de OpenFishing en uso, o null si manda la lista del teléfono
 let ofNext = 0 // cuándo volver a pedirlos
+let syncNext = 0 // tras un fallo al subir, cuándo reintentar
 let idx = 0
 let weather = null
 let lastFetch = 0
@@ -589,7 +591,44 @@ async function refreshWeather(watch) {
   }
 }
 
-async function sync(watch) {
+/** Marca como subidas las capturas `ids` y recorta las viejas ya subidas. */
+function markSynced(watch, ids) {
+  // Releer: pudo entrar otra captura mientras esperábamos la red.
+  const now = catches(watch).map((c) => (ids.has(c.id) ? { ...c, synced: true } : c))
+  const synced = now.filter((c) => c.synced)
+  const keep = new Set(synced.slice(Math.max(0, synced.length - KEEP_SYNCED)).map((c) => c.id))
+  watch.storage.set('catches', now.filter((c) => !c.synced || keep.has(c.id)))
+}
+
+/** Sube las pendientes: a OpenFishing si está configurado; si no, a Supabase. `now`: sin esperar. */
+async function sync(watch, now = false) {
+  const cfg = ofConfig(watch)
+  if (!cfg) return syncSupabase(watch)
+  if (!now && Date.now() < syncNext) return
+  const todo = catches(watch).filter((c) => !c.synced).slice(0, 200)
+  if (!todo.length) return
+  syncNext = Date.now() + OF_RETRY
+  try {
+    const r = await fetch(`${cfg.url}/reloj/catches`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(todo.map(({ synced, ...rest }) => rest)),
+    })
+    if (r.status === 401) throw new Error('el token no es válido')
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    const res = await r.json()
+    const sent = new Set(todo.map((c) => c.id))
+    const saved = new Set((res.saved || []).filter((id) => sent.has(id)))
+    markSynced(watch, saved)
+    const bad = Object.values(res.rejected || {})
+    if (!bad.length) syncNext = 0
+    watch.log(`OpenFishing: ${saved.size} capturas subidas${bad.length ? `, ${bad.length} rechazadas (${bad[0]})` : ''}`)
+  } catch (e) {
+    watch.log(`OpenFishing: capturas pendientes, reintento luego (${e.message})`)
+  }
+}
+
+async function syncSupabase(watch) {
   const url = String(watch.settings.supabaseUrl || '').trim().replace(/\/+$/, '')
   const key = String(watch.settings.supabaseKey || '').trim()
   if (!url || !key) return
@@ -608,12 +647,7 @@ async function sync(watch) {
       body: JSON.stringify(todo.map(({ synced, lure_id, rig, ...rest }) => rest)),
     })
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    // Releer: pudo entrar otra captura mientras esperábamos la red.
-    const ids = new Set(todo.map((c) => c.id))
-    const now = catches(watch).map((c) => (ids.has(c.id) ? { ...c, synced: true } : c))
-    const synced = now.filter((c) => c.synced)
-    const keep = new Set(synced.slice(Math.max(0, synced.length - KEEP_SYNCED)).map((c) => c.id))
-    watch.storage.set('catches', now.filter((c) => !c.synced || keep.has(c.id)))
+    markSynced(watch, new Set(todo.map((c) => c.id)))
     watch.log(`Supabase: ${todo.length} capturas subidas`)
   } catch (e) {
     watch.log(`Supabase: sincronización diferida (${e.message})`)
@@ -623,6 +657,7 @@ async function sync(watch) {
 export default {
   async start(watch) {
     ofNext = 0
+    syncNext = 0
     // A medio configurar no se conecta: que al menos quede dicho en el registro.
     if (!ofConfig(watch) && (watch.settings.ofUrl || watch.settings.ofToken)) {
       watch.log(`OpenFishing sin conectar: ${!watch.settings.ofToken ? 'falta el token' : !watch.settings.ofUrl ? 'falta la dirección' : 'la dirección debe ser https://'}`)
@@ -659,7 +694,7 @@ export default {
       const n = countToday(all)
       await watch.card(fit(`Captura #${n}`, TITLE_MAX), fit(`Captura #${n} guardada (${lures[idx]})`, BODY_MAX))
       await render(watch)
-      await sync(watch)
+      await sync(watch, true)
     }
   },
 

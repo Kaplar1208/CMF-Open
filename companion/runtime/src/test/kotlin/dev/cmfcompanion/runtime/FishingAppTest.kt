@@ -152,9 +152,17 @@ class FishingAppTest {
             {"id":"d","lureNumber":4,"name":"Perdido","favourite":true,"lost":true},
             {"id":"e","lureNumber":5,"name":"Anzuelo 3/0","favourite":true,"lost":false,"type":"Accesorio"}]"""
         var status = 200
+        var receiverUp = false
         val asked = CopyOnWriteArrayList<HttpRequest>()
+        val posts = CopyOnWriteArrayList<HttpRequest>()
         val net = AppHttp { req ->
             if (!req.url.startsWith("https://of.example.test/")) return@AppHttp HttpResponse(req.url, 200, "OK", emptyMap(), meteo)
+            if (req.url.endsWith("/reloj/catches")) {
+                posts += req
+                if (!receiverUp) error("offline")
+                val ids = (Json.parseToJsonElement(req.body!!) as JsonArray).map { (it as JsonObject)["id"].toString() }
+                return@AppHttp HttpResponse(req.url, 200, "OK", emptyMap(), """{"saved":[${ids.joinToString()}],"rejected":{}}""")
+            }
             asked += req
             if (status == 0) error("offline")
             HttpResponse(req.url, status, "", emptyMap(), if (status == 200) rows else "{}")
@@ -185,6 +193,12 @@ class FishingAppTest {
         assertEquals("Free Rig", c["rig"]!!.jsonPrimitive.content)
         assertTrue(host.manifest.records.single().describe(c).second.startsWith("Free Rig · "))
         assertEquals("card Captura #1 | Captura #1 guardada (Free Rig · Senko 5 Verde)", screen.last("card"))
+        assertEquals(false, c["synced"]!!.jsonPrimitive.boolean) // the receiver was down
+        assertEquals("https://of.example.test/reloj/catches", posts.single().url)
+        assertEquals("Bearer t0k", posts.single().headers["Authorization"])
+        val sent = (Json.parseToJsonElement(posts.single().body!!) as JsonArray).single() as JsonObject
+        assertEquals("Free Rig", sent["rig"]!!.jsonPrimitive.content)
+        assertTrue("synced" !in sent)
         assertTrue("lure" !in storage.data["fishing"]!!, "the phone list keeps its own current lure")
 
         // The address without https:// works too.
@@ -201,6 +215,14 @@ class FishingAppTest {
             start(); until { offline.calls.isNotEmpty() }; stop()
         }
         assertTrue(offline.calls.first().startsWith("status Free Rig · Senko 5 Verde | 1"), offline.calls.first())
+
+        // The receiver is back: the pending catch goes up when the app starts, once.
+        status = 200
+        receiverUp = true
+        AppHost(source, FakeScreen(), storage, http = net, savedSettings = of).run {
+            start(); until { "\"synced\":true" in storage.data["fishing"]!!["catches"]!! }; stop()
+        }
+        assertEquals(c["id"], ((Json.parseToJsonElement(posts.last().body!!) as JsonArray).single() as JsonObject)["id"])
 
         // A bad token and nothing saved, or plain http: the list of the phone.
         status = 401
