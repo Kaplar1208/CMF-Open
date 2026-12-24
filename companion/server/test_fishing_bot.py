@@ -115,7 +115,10 @@ class NoticesTest(unittest.TestCase):
         self.place()
         self.assertEqual((self.bot.chats["7"]["lat"], self.bot.chats["7"]["lon"]), (20.12, -100.99))
         self.assertNotIn("20.123", self.bot.chats_file.read_text())
-        self.assertIn("1013 hPa baja leve · viento 12 NE · 21°C · ACTIVA: orilla viento", self.texts()[1])
+        text = self.texts()[1]
+        self.assertTrue(text.startswith("Buen momento: lanza a la orilla donde pega el viento.\n"), text)
+        self.assertIn("busca la orilla suroeste", text)
+        self.assertIn("presión 1013 hPa (baja leve), viento de 12 km/h del noreste, 21 °C", text)
 
     def test_whole_day(self):
         self.place()
@@ -127,7 +130,7 @@ class NoticesTest(unittest.TestCase):
         got += self.run_day(24)
         start = DAY0 + data.DAY
         self.assertEqual(got[0][0], start + b.MORNING)
-        self.assertTrue(got[0][1].startswith("Hoy: 1013 hPa"))
+        self.assertTrue(got[0][1].startswith("Hoy. Buen momento"))
         windows = [p for p in data.periods(20.12, -100.99, start, OFF)
                    if start + b.MORNING < p["start"] and p["start"] - b.BEFORE < start + data.DAY]
         self.assertGreaterEqual(len(windows), 3)
@@ -135,7 +138,7 @@ class NoticesTest(unittest.TestCase):
         for (at, text), p in zip(got[1:], windows):
             self.assertLessEqual(p["start"] - at, b.BEFORE)
             self.assertGreater(p["start"] - at, b.BEFORE - 2 * data.MIN)
-            self.assertTrue(text.startswith(f"{p['type']} {data.clock(p['start'], OFF)}, en 30 min · 1013 hPa"), text)
+            self.assertTrue(text.startswith(f"En 30 min, ventana {p['type'].lower()} ({data.clock(p['start'], OFF)}). Buen momento"), text)
         self.assertEqual(self.bot.chats["7"]["days"], [])
 
     def test_no_notices_unless_asked(self):
@@ -153,13 +156,14 @@ class NoticesTest(unittest.TestCase):
         self.bot.handle(msg("/pescar hoy"))
         self.texts()
         self.payload = {**WEATHER, "hourly": {"pressure_msl": [1017]}}
-        got = [t for _, t in self.run_day(5) if t.startswith("PRES")]
+        got = [t for _, t in self.run_day(5) if t.startswith("La presión")]
         self.assertEqual(len(got), 1)
-        self.assertIn("PRESIÓN caída brusca: -3.8 hPa en 3 h", got[0])
+        self.assertTrue(got[0].startswith("La presión cayó rápido. Momento difícil"), got[0])
+        self.assertIn("(3.8 hPa en 3 horas)", got[0])
         self.payload, before = None, self.fetches
         got = self.run_day(9)
         self.assertLessEqual(self.fetches - before, 9 * 12 + 1)
-        self.assertTrue(any("sin datos del clima" in t for _, t in got), got)
+        self.assertTrue(any("No pude consultar el clima" in t for _, t in got), got)
 
     def test_blocked_bot_stops(self):
         self.now = DAY0 + 6 * data.HOUR
@@ -171,6 +175,32 @@ class NoticesTest(unittest.TestCase):
     def test_reads_stage_1_file(self):
         self.bot.chats_file.write_text('{"7": "ana"}')
         self.assertEqual(self.new_bot().chats, {"7": {"user": "ana"}})
+
+
+class AdviceTest(unittest.TestCase):
+    def test_every_combination_reads_well(self):
+        seen = set()
+        for delta in (-3, -1, 0, 1, 3):
+            for wind in (0, 8, 12, 25, 27, 35):
+                for temp in (5, 16, 21, 33):
+                    for hour in (0, 7, 12, 18):
+                        w = data.parse_weather({**WEATHER, "hourly": {"pressure_msl": [1013 - delta]}, "current": {
+                            "pressure_msl": 1013, "wind_speed_10m": wind, "wind_direction_10m": 315, "temperature_2m": temp}})
+                        now = DAY0 + hour * data.HOUR
+                        t = data.tactics(w, now)
+                        head, text = b.advice.headline(w, now), b.advice.details(w, now)
+                        seen.add((t["activity"], t["tactic"]))
+                        self.assertLessEqual(len(head), 60)
+                        self.assertLess(len(text), 600)
+                        self.assertIn("del noroeste", text)
+                        self.assertEqual("lancha" in text, wind > 28)
+                        if delta in (-3, 3):
+                            self.assertIn("rápido (3 hPa", text)
+                        if t["tactic"] == "ORILLA VIENTO":
+                            self.assertIn("orilla sureste", text)
+                            self.assertEqual("muy despacio" in text, t["activity"] == "LENTA")
+        self.assertGreaterEqual(len(seen), 10)
+        self.assertLess(len(b.advice.GUIDE), 4096)
 
 
 class FaceTest(unittest.TestCase):

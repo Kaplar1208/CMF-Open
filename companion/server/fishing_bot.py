@@ -25,6 +25,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+import fishing_advice as advice
 import fishing_data as data
 from fishing_data import HOUR, MIN
 
@@ -51,6 +52,7 @@ COMMANDS = {
     "ahora": "cómo está la pesca en este momento",
     "pescar": "avisos por hoy (o /pescar mañana)",
     "cancelar": "apagar los avisos de hoy y mañana",
+    "guia": "cómo leer la imagen y los avisos",
     "prueba": "manda los avisos de prueba",
     "salir": "desconectarte y borrar tus datos",
 }
@@ -89,16 +91,6 @@ class Telegram:
 
 def plain(text):
     return "".join(c for c in unicodedata.normalize("NFD", text.strip().lower()) if not unicodedata.combining(c))
-
-
-def window_line(p, offset):
-    return f"{p['type']} {data.clock(p['start'], offset)}–{data.clock(p['end'], offset)}"
-
-
-def weather_line(w, now):
-    t = data.tactics(w, now)
-    return (f"{data.jround(w['pressure_hpa'])} hPa {w['trend_label'].lower()} · viento {data.jround(w['wind_kmh'])} "
-            f"{w['wind_cardinal']} · {data.jround(w['temp_c'])}°C · {t['activity']}: {t['tactic'].lower()}")
 
 
 class Bot:
@@ -208,6 +200,8 @@ class Bot:
             self.chats[str(cid)].update(days=[], sent=[])
             self.save()
             self.say(cid, "Avisos apagados. Para encenderlos otra vez: /pescar")
+        elif command in ("/guia", "/guía"):
+            self.say(cid, advice.GUIDE)
         elif command == "/prueba":
             self.test(cid)
         elif command == "/salir":
@@ -234,10 +228,10 @@ class Bot:
         ps = data.periods(self.chats[str(cid)]["lat"], self.chats[str(cid)]["lon"], now, off)
         inside = [p for p in ps if p["start"] <= now < p["end"]]
         nxt = next((p for p in ps if p["start"] > now), None)
-        lines = [f"Ahora: ventana {window_line(p, off)}" for p in inside]
+        lines = [f"Estás en ventana {advice.window(p, off)}: aprovecha, suelen comer más." for p in inside]
         if nxt:
-            lines.append(f"Próxima: {window_line(nxt, off)}")
-        self.say(cid, "\n".join([weather_line(w, now), *lines]))
+            lines.append(f"Próxima ventana: {advice.window(nxt, off)}.")
+        self.say(cid, "\n\n".join([advice.headline(w, now), *lines, advice.details(w, now)]))
         self.picture(cid, now, data.clock(now, off), self.date(now, off))
 
     @staticmethod
@@ -254,7 +248,7 @@ class Bot:
         off, start = chat["offset"], data.day_start(at, chat["offset"])
         ps = [p for p in data.periods(chat["lat"], chat["lon"], now, off)
               if start <= p["start"] < start + data.DAY and p["end"] > now]
-        return "\n".join(window_line(p, off) for p in ps) or "Ya no quedan ventanas."
+        return "\n".join(f"• {advice.window(p, off).capitalize()}" for p in ps) or "Ya no quedan ventanas."
 
     def go_fishing(self, cid, when):
         if when not in ("", "hoy", "manana"):
@@ -270,8 +264,9 @@ class Bot:
         if at == now and now - data.day_start(now, off) >= MORNING:
             chat["sent"].append([today, "resumen", 0])  # esta respuesta ya es el resumen
         self.save()
-        self.say(cid, f"Avisos encendidos para {'mañana' if when == 'manana' else 'hoy'}, {self.date(at, off)}.\n"
-                      f"{self.day_text(chat, at, now)}\nPara apagarlos: /cancelar")
+        self.say(cid, f"Avisos encendidos para {'mañana' if when == 'manana' else 'hoy'}, {self.date(at, off)}.\n\n"
+                      f"Mejores horas para pescar:\n{self.day_text(chat, at, now)}\n\n"
+                      "Te aviso 30 minutos antes de cada una. Para apagarlos: /cancelar")
 
     def tick(self):
         """Manda los avisos que tocan en este momento."""
@@ -300,7 +295,8 @@ class Bot:
         if local < MORNING:
             return
         w = self.weather_of(chat)
-        sky = weather_line(w, now) if w else "sin datos del clima"
+        lead = advice.headline(w, now) if w else "No pude consultar el clima."
+        more = f"\n\n{advice.details(w, now)}" if w else ""
         sent = chat.setdefault("sent", [])
 
         def send(kind, key, text, title, subtitle):
@@ -311,19 +307,19 @@ class Bot:
             self.picture(cid, now, title, subtitle)
 
         if local < MORNING_END and not any(s[:2] == [today, "resumen"] for s in sent):
-            send("resumen", 0, f"Hoy: {sky}\n{self.day_text(chat, now, now)}", "HOY", self.date(now, off))
+            send("resumen", 0, f"Hoy. {lead}\n\nMejores horas:\n{self.day_text(chat, now, now)}{more}", "HOY", self.date(now, off))
         for p in data.periods(chat["lat"], chat["lon"], now, off):
             # Misma ventana aunque cambie la zona y se mueva unos minutos.
             known = any(s[1] == p["type"] and abs(s[2] - p["start"]) < 45 * MIN for s in sent)
             if p["start"] - BEFORE <= now < p["start"] and not known:
                 minutes = math.ceil((p["start"] - now) / MIN)
                 at = data.clock(p["start"], off)
-                send(p["type"], p["start"], f"{p['type']} {at}, en {minutes} min · {sky}", f"{p['type']} {at}", f"en {minutes} min")
+                send(p["type"], p["start"], f"En {minutes} min, ventana {p['type'].lower()} ({at}). {lead}\n\n{advice.window_tip(p['type'])}{more}", f"{p['type']} {at}", f"en {minutes} min")
         if w and w["trend"] in ("down_fast", "up_fast"):
             last = chat.get("pressure")
             if not last or last[0] != w["trend"] or now - last[1] >= PRESSURE_AGAIN:
                 chat["pressure"] = [w["trend"], now]
-                send("presion", now, f"PRESIÓN {w['trend_label'].lower()}: {w['delta_3h']:+g} hPa en 3 h · {sky}", "PRESIÓN", w["trend_label"])
+                send("presion", now, f"La presión {'subió' if w['trend'] == 'up_fast' else 'cayó'} rápido. {lead}{more}", "PRESIÓN", w["trend_label"])
 
     def test(self, cid):
         self.say(cid, SHORT)
