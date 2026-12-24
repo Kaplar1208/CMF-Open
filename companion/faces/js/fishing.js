@@ -7,13 +7,13 @@
 //   y 175–285 presión (valor, flecha, tendencia en palabras) | viento y temperatura
 //   y 287     etiqueta de la ventana solunar (VENTANA MAYOR/MENOR, VENTANA 45m o MAYOR 14:20)
 //   y 318     barra táctica, siempre: ● ACTIVIDAD · TÁCTICA
-//   y 354     luna y capturas de hoy · y 390 señuelo (22→16 px y "…" si no cabe)
+//   y 354     luna y capturas de hoy · y 390 señuelo (22→14 px y "…" si no cabe)
 //   y 418     ↑ amanecer ↓ atardecer (o SIN RED)
 
 export const face = {
   id: 'fishing',
   name: 'Pesca',
-  version: '2.4.0',
+  version: '2.4.1',
   author: 'CMF Companion',
   description: 'Presión y su tendencia, viento, temperatura, actividad y táctica sugerida, ventana solunar, luna, capturas de hoy y señuelo.',
   tags: ['live', 'fishing', 'weather'],
@@ -263,9 +263,9 @@ export default function draw(ctx, env) {
     { text: `${today} cap.`, font: 'bold 20px sans-serif', color: '#ffffff', gap: 14 },
   ])
 
-  // Señuelo (y 390): de 22 a 16 px y "…" solo si aun así no cabe; "--" sin datos.
+  // Señuelo (y 390): de 22 a 14 px y "…" solo si aun así no cabe; "--" sin datos.
   ctx.fillStyle = state && state.lure ? lureColor : '#64748b'
-  ctx.fillText(fitFont(ctx, state && state.lure ? String(state.lure) : '--', safeWidth(390) - 8, 22, 16), C, 390)
+  ctx.fillText(fitFont(ctx, state && state.lure ? String(state.lure) : '--', safeWidth(390) - 8, 22, 14), C, 390)
   // Amanecer y atardecer (y 418), hora local del sitio; sin conexión manda el aviso.
   if (w && w.stale) {
     ctx.fillStyle = '#fb923c'

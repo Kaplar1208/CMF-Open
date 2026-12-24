@@ -146,8 +146,8 @@ class FishingAppTest {
     @Test
     fun luresFromOpenFishing() = runBlocking {
         val rows = """[
-            {"id":"b","lureNumber":2,"name":"Senko 5","color":"Verde","favourite":true,"lost":false,"type":"Vinilo"},
-            {"id":"a","lureNumber":1,"name":"Jig negro","color":"Negro","favourite":true,"lost":false,"type":"Jig"},
+            {"id":"b","lureNumber":2,"name":"Senko 5","color":"Verde","favourite":true,"lost":false,"type":"Vinilo","tags":["free-rig","rio","Texas"]},
+            {"id":"a","lureNumber":1,"name":"Jig negro","color":"Negro","favourite":true,"lost":false,"type":"Jig","tags":[]},
             {"id":"c","lureNumber":3,"name":"Popper","color":null,"favourite":false,"lost":false,"type":"Popper"},
             {"id":"d","lureNumber":4,"name":"Perdido","favourite":true,"lost":true},
             {"id":"e","lureNumber":5,"name":"Anzuelo 3/0","favourite":true,"lost":false,"type":"Accesorio"}]"""
@@ -169,16 +169,22 @@ class FishingAppTest {
         assertEquals("https://of.example.test/api/v1/lures", asked.first().url)
         assertEquals("Bearer t0k", asked.first().headers["Authorization"])
         host.press("next")
-        until { screen.last("status")?.startsWith("status Senko 5 Verde | 0") == true }
+        until { screen.last("status")?.startsWith("status Texas · Senko 5 Verde | 0") == true }
+        host.press("next") // the same lure with its other rig
+        until { screen.last("status")?.startsWith("status Free Rig · Senko 5 Verde | 0") == true }
         host.press("play")
         until { screen.calls.any { it.startsWith("card") } }
         host.press("next") // only the two favourites: back to the first
         until { screen.last("status")?.startsWith("status Jig negro | 1") == true }
         host.press("prev")
-        until { screen.last("status")?.startsWith("status Senko 5 Verde | 1") == true }
+        until { screen.last("status")?.startsWith("status Free Rig · Senko 5 Verde | 1") == true }
         host.stop()
         val c = (Json.parseToJsonElement(storage.data["fishing"]!!["catches"]!!) as JsonArray).single() as JsonObject
         assertEquals("b", c["lure_id"]!!.jsonPrimitive.content)
+        assertEquals("Senko 5 Verde", c["lure"]!!.jsonPrimitive.content)
+        assertEquals("Free Rig", c["rig"]!!.jsonPrimitive.content)
+        assertTrue(host.manifest.records.single().describe(c).second.startsWith("Free Rig · "))
+        assertEquals("card Captura #1 | Captura #1 guardada (Free Rig · Senko 5 Verde)", screen.last("card"))
         assertTrue("lure" !in storage.data["fishing"]!!, "the phone list keeps its own current lure")
 
         // Without signal: the saved copy and the same lure.
@@ -187,7 +193,7 @@ class FishingAppTest {
         AppHost(source, offline, storage, http = net, savedSettings = of).run {
             start(); until { offline.calls.isNotEmpty() }; stop()
         }
-        assertTrue(offline.calls.first().startsWith("status Senko 5 Verde | 1"), offline.calls.first())
+        assertTrue(offline.calls.first().startsWith("status Free Rig · Senko 5 Verde | 1"), offline.calls.first())
 
         // A bad token and nothing saved, or plain http: the list of the phone.
         status = 401

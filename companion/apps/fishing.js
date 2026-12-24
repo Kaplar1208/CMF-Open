@@ -14,7 +14,7 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.7.0',
+  version: '1.8.0',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
@@ -27,7 +27,7 @@ export const manifest = {
     key: 'catches',
     label: 'Capturas',
     title: 'lure',
-    detail: ['{timestamp}', '{pressure_hpa} hPa', '{temp_c}°C', '{solunar_window}', '{synced}'],
+    detail: ['{rig}', '{timestamp}', '{pressure_hpa} hPa', '{temp_c}°C', '{solunar_window}', '{synced}'],
     labels: { major: 'ventana mayor', minor: 'ventana menor', none: '', true: '', false: 'sin subir' },
   }],
   settings: [
@@ -403,8 +403,22 @@ export function countToday(catches, ms = Date.now()) {
 const OF_EVERY = 60 * 60000
 const OF_RETRY = 10 * 60000
 
+/** Montajes que se reconocen en las etiquetas de un señuelo ("free-rig", "FreeRig" y "Free Rig" valen igual). */
+export const RIGS = ['Texas', 'Wacky', 'Free Rig', 'Dropshot', 'Jig Head', 'Carolina', 'Ned']
+const rigKey = (t) => String(t).toLowerCase().replace(/[^a-z]/g, '').replace(/rig$/, '')
+
+/** Los montajes de un señuelo según sus etiquetas, en el orden de RIGS. */
+export function rigsOf(tags) {
+  const have = new Set((Array.isArray(tags) ? tags : []).map(rigKey))
+  return RIGS.filter((r) => have.has(rigKey(r)))
+}
+
+/** Lo que se ve en el reloj: el montaje primero, para que no lo corte un nombre largo. */
+const label = (l) => (l.rig ? `${l.rig} · ${l.name}` : l.name)
+
 /**
- * El inventario de OpenFishing como lista para el reloj: [{ id, name }]. Sin los perdidos ni los
+ * El inventario de OpenFishing como lista para el reloj: [{ id, name, rig? }], una entrada por
+ * cada montaje etiquetado en el señuelo (sin etiquetas de montaje, el señuelo solo). Sin los perdidos ni los
  * accesorios (type "Accesorio": anzuelos, plomos…), por número de señuelo; con `onlyFavs`, solo
  * los favoritos si hay alguno. El color va en el nombre porque suele ser lo que los distingue.
  */
@@ -424,16 +438,17 @@ export function openFishingLures(rows, onlyFavs = true) {
   // Dos iguales: se distinguen por peso o tamaño, y si no, por su número.
   const count = {}
   out.forEach((x) => { count[x.name] = (count[x.name] || 0) + 1 })
-  return out.map(({ id, name, l }) => {
-    if (count[name] < 2) return { id, name }
+  return out.flatMap(({ id, name, l }) => {
     const extra = l.weight ? `${l.weight}g` : l.size ? `${l.size}cm` : `#${l.lureNumber}`
-    return { id, name: `${extra} ${name}` }
+    const base = { id, name: count[name] < 2 ? name : `${extra} ${name}` }
+    const rigs = rigsOf(l.tags)
+    return rigs.length ? rigs.map((rig) => ({ ...base, rig })) : [base]
   })
 }
 
 // ---- estado de la app -------------------------------------------------------------------
 let lures = []
-let ofLures = null // [{ id, name }] de OpenFishing en uso, o null si manda la lista del teléfono
+let ofLures = null // [{ id, name, rig? }] de OpenFishing en uso, o null si manda la lista del teléfono
 let ofNext = 0 // cuándo volver a pedirlos
 let idx = 0
 let weather = null
@@ -484,9 +499,11 @@ const ofConfig = (watch) => {
 function useLures(watch, fromOf) {
   ofLures = fromOf && fromOf.length ? fromOf : null
   if (ofLures) {
-    lures = ofLures.map((l) => l.name)
-    const id = watch.storage.get('ofLure', null)
-    idx = Math.max(0, ofLures.findIndex((l) => l.id === id))
+    lures = ofLures.map(label)
+    // El mismo señuelo y montaje; si ese montaje ya no está, al menos el mismo señuelo.
+    const cur = watch.storage.get('ofLure', null) || {}
+    const same = ofLures.findIndex((l) => l.id === cur.id && (l.rig || null) === (cur.rig || null))
+    idx = Math.max(0, same >= 0 ? same : ofLures.findIndex((l) => l.id === cur.id))
     return
   }
   lures = String(watch.settings.lures || '')
@@ -587,7 +604,7 @@ async function sync(watch) {
         'Content-Type': 'application/json',
         Prefer: 'return=minimal',
       },
-      body: JSON.stringify(todo.map(({ synced, lure_id, ...rest }) => rest)),
+      body: JSON.stringify(todo.map(({ synced, lure_id, rig, ...rest }) => rest)),
     })
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     // Releer: pudo entrar otra captura mientras esperábamos la red.
@@ -618,18 +635,24 @@ export default {
   async onButton(watch, button) {
     if (button === 'next' || button === 'prev') {
       idx = (idx + (button === 'next' ? 1 : lures.length - 1)) % lures.length
-      if (ofLures) watch.storage.set('ofLure', ofLures[idx].id)
+      if (ofLures) watch.storage.set('ofLure', { id: ofLures[idx].id, rig: ofLures[idx].rig || null })
       else watch.storage.set('lure', idx)
       await render(watch)
     } else if (button === 'play' || button === 'pause') {
       const [lat, lon] = place(watch)
       const c = { ...makeCatch(lures[idx], lat, lon, weather), ...catchSolunar(currentSolunar(watch)) }
-      if (ofLures) c.lure_id = ofLures[idx].id // para enlazarla con el señuelo en OpenFishing
+      if (ofLures) {
+        // Para OpenFishing: el señuelo por id y el montaje aparte (allá es `presentation`).
+        const l = ofLures[idx]
+        c.lure = l.name
+        c.lure_id = l.id
+        if (l.rig) c.rig = l.rig
+      }
       const all = catches(watch)
       all.push(c)
       watch.storage.set('catches', all)
       const n = countToday(all)
-      await watch.card(fit(`Captura #${n}`, TITLE_MAX), fit(`Captura #${n} guardada (${c.lure})`, BODY_MAX))
+      await watch.card(fit(`Captura #${n}`, TITLE_MAX), fit(`Captura #${n} guardada (${lures[idx]})`, BODY_MAX))
       await render(watch)
       await sync(watch)
     }

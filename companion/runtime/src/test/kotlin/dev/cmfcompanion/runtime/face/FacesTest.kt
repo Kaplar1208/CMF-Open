@@ -62,7 +62,7 @@ class FacesTest {
     fun fishingFaceDrawsPublishedData() = runBlocking {
         val src = File(REPO, "companion/faces/js/fishing.js").readText()
         val now = ZonedDateTime.parse("2026-12-15T07:10:00-06:00").toInstant().toEpochMilli()
-        fun state(solunar: String) = """{"lure":"Senko Negro/Rojo (Texas) 5 pulgadas","today":3,"placeSet":true,"auto":true,
+        fun state(solunar: String) = """{"lure":"Free Rig · Senko 5 1/4\" Negro/Rojo","today":3,"placeSet":true,"auto":true,
                "weather":{"pressure_hpa":1019.6,"pressure_trend":"down","trend_arrow":"↓","trend":"down_mild",
                "trend_label":"Baja leve","wind_kmh":8.2,"wind_cardinal":"NE","temp_c":17.4,"moon_pct":41,
                "moon_name":"Creciente","stale":false,"sunrise":"07:05","sunset":"18:10"},
