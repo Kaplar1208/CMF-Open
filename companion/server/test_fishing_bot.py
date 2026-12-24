@@ -34,7 +34,7 @@ class BotTest(unittest.TestCase):
         self.bot = b.Bot(self.api, self.dir.name, lambda *a: b"PNG")
 
     def test_strangers_get_nothing(self):
-        for text in ("/prueba", "hola", "/salir"):
+        for text in ("/captura", "/ahora", "hola", "/salir"):
             self.bot.handle(msg(text))
         self.assertEqual(self.api.sent, [])
         self.bot.handle(msg("/start ../chats.json"))
@@ -58,15 +58,6 @@ class BotTest(unittest.TestCase):
         self.bot.handle(msg(f"/start {code}"))
         self.assertEqual(self.bot.chats, {})
 
-    def test_sends_text_photo_and_long_text(self):
-        self.bot.chats = {"7": {"user": "ana"}}
-        self.bot.handle(msg("/prueba"))
-        self.assertEqual([m for m, *_ in self.api.sent], ["sendMessage", "sendPhoto", "sendMessage"])
-        self.assertEqual(self.api.sent[1][2], b"PNG")
-        text = self.api.sent[2][1]["text"]
-        for mark in re.finditer(r"\d{3}", text):
-            self.assertEqual(int(mark.group()), mark.end())
-
 
 OFF = -6 * 3600
 DAY0 = data.local_ms("2026-12-24T00:00", OFF)
@@ -75,16 +66,37 @@ WEATHER = {"utc_offset_seconds": OFF, "hourly": {"pressure_msl": [1014]},
            "current": {"pressure_msl": 1013.2, "wind_speed_10m": 12, "wind_direction_10m": 45, "temperature_2m": 21}}
 
 
-class NoticesTest(unittest.TestCase):
+class FakeStore:
+    def __init__(self):
+        self.up, self.saved = True, []
+        self.list = [{"id": f"id{i}", "name": f"Señuelo {i}", "tags": ["Wacky", "Free-Rig"] if i == 0 else []} for i in range(11)]
+
+    def lures(self, user):
+        if not self.up:
+            raise urllib.error.URLError("caído")
+        return self.list
+
+    def last(self, user):
+        return [{"at": DAY0 / 1000, "species": None, "rig": "Texas", "lure": "Rana"}] if self.saved else []
+
+    def save(self, user, catches):
+        if not self.up:
+            raise urllib.error.URLError("caído")
+        self.saved += [(user, c) for c in catches]
+        return {"saved": [c["id"] for c in catches], "rejected": {}}
+
+
+class ChatCase(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.api, self.now, self.payload, self.fetches = FakeApi(), DAY0 + 20 * data.HOUR, dict(WEATHER), 0
+        self.store = FakeStore()
         self.bot = self.new_bot()
         self.bot.chats = {"7": {"user": "ana"}}
 
     def new_bot(self):
-        return b.Bot(self.api, self.dir.name, lambda *a: b"PNG", self.fetch, lambda: self.now)
+        return b.Bot(self.api, self.dir.name, lambda *a: b"PNG", self.store, self.fetch, lambda: self.now)
 
     def fetch(self, lat, lon):
         self.fetches += 1
@@ -109,6 +121,102 @@ class NoticesTest(unittest.TestCase):
             self.now += data.MIN
         return out
 
+
+class CatchTest(ChatCase):
+    def press(self, text):
+        """Toca el botón que empieza con `text` en el último mensaje que tenía botones."""
+        markup = [f["reply_markup"] for _, f, _ in self.api.sent if "inline_keyboard" in f.get("reply_markup", {})][-1]
+        data_ = next(x["callback_data"] for row in markup["inline_keyboard"] for x in row if x["text"].startswith(text))
+        self.assertLessEqual(len(data_.encode()), 64)
+        self.tap(data_)
+        return data_
+
+    def tap(self, data_, chat=7):
+        self.bot.handle({"callback_query": {"id": "q", "data": data_, "message": {"message_id": 5, "chat": {"id": chat, "type": "private"}}}})
+
+    def names(self):
+        return [x["text"] for row in self.api.sent[-1][1]["reply_markup"]["inline_keyboard"] for x in row]
+
+    def test_full_catch_and_repeat(self):
+        self.bot.handle(msg("/captura"))
+        self.press("Más")
+        self.assertEqual(self.names(), ["Señuelo 8", "Señuelo 9", "Señuelo 10", "← Anteriores"])
+        self.press("← Ant")
+        old = self.press("Señuelo 0")
+        self.assertEqual(self.names()[:3], ["Wacky", "Free Rig", "Texas"])
+        self.now += 5 * data.MIN
+        self.press("Free Rig")
+        self.tap(old)  # doble toque: no cambia nada
+        self.place(20.123456)
+        (user, c), = self.store.saved
+        self.assertEqual((user, c["lure_id"], c["rig"], c["lat"], c["lon"]), ("ana", "id0", "Free Rig", 20.123, -100.988))
+        self.assertEqual(c["timestamp"], "2026-12-25T02:00:00+00:00")
+        self.assertEqual((c["pressure_hpa"], c["source"]), (1013.2, "telegram"))
+        self.assertNotIn("lat", self.bot.chats["7"])  # no cambió la zona
+        self.assertTrue(self.texts()[-1].startswith("Captura guardada: Free Rig · Señuelo 0."))
+        self.bot.handle(msg("/captura"))
+        self.press("↻ Repetir: Free Rig · Señuelo 0")
+        self.bot.handle(msg(b.BTN_NOWHERE))
+        self.assertEqual(self.store.saved[1][1]["rig"], "Free Rig")
+        self.assertNotIn("lat", self.store.saved[1][1])
+
+    def test_typed_lure_without_inventory(self):
+        self.store.list = []
+        self.bot.handle(msg("/capturas"))
+        self.assertIn("Aún no tienes", self.texts()[0])
+        self.bot.handle(msg("/captura"))
+        self.bot.handle(msg("  Rana   verde "))
+        self.press("Texas")
+        self.bot.handle(msg(b.BTN_NOWHERE))
+        self.bot.handle(msg("/captura"))
+        self.assertEqual(self.names(), ["↻ Repetir: Texas · Rana verde", "Rana verde"])
+        self.press("Rana verde")
+        self.press("Sin montaje")
+        self.bot.handle(msg(b.BTN_NOWHERE))
+        self.assertEqual([(c["lure"], c["lure_id"], c["rig"]) for _, c in self.store.saved],
+                         [("Rana verde", None, "Texas"), ("Rana verde", None, None)])
+        self.bot.handle(msg("/captura"))
+        self.bot.handle(msg("rana VERDE"))
+        self.assertEqual(self.bot.chats["7"]["typed"], ["rana VERDE"])
+        self.texts()
+        self.bot.handle(msg("/capturas"))
+        self.assertEqual(self.texts(), ["Tus últimas capturas:\n• jue 24/12 00:00 – Texas · Rana"])
+
+    def test_offline_is_kept_and_sent_once(self):
+        self.place()
+        self.bot.handle(msg("/captura"))
+        self.press("Señuelo 3")
+        self.press("Sin montaje")
+        self.store.up = False
+        self.bot.handle(msg(b.BTN_ZONE))
+        self.assertIn("no la repitas", self.texts()[-1])
+        self.bot = self.new_bot()
+        self.bot.tick()
+        self.store.up = True
+        self.bot.tick()
+        self.bot.tick()
+        self.assertEqual([(c["lat"], c["rig"]) for _, c in self.store.saved], [(20.12, None)])
+        self.assertEqual(len(self.texts()), 1)
+
+    def test_strangers_expired_and_cancelled(self):
+        self.bot.handle(msg("/captura"))
+        key = self.bot.chats["7"]["draft"]["key"]
+        self.tap(f"lure:{key}:id1", chat=9)
+        self.assertEqual(self.bot.chats["7"]["draft"]["step"], "lure")
+        self.tap(f"rig:{key}:Texas")  # fuera de orden
+        self.assertEqual(self.bot.chats["7"]["draft"]["step"], "lure")
+        self.bot.handle(msg("/cancelar"))
+        self.tap(f"lure:{key}:id1")
+        self.assertNotIn("draft", self.bot.chats["7"])
+        self.bot.handle(msg("/captura"))
+        self.press("Señuelo 1")
+        self.press("Texas")
+        self.now += 31 * data.MIN
+        self.place()  # venció: esto es la zona
+        self.assertEqual((self.store.saved, self.bot.chats["7"]["lat"]), ([], 20.12))
+
+
+class NoticesTest(ChatCase):
     def test_place_is_rounded_and_required(self):
         self.bot.handle(msg("/pescar"))
         self.assertEqual(self.texts(), [b.ASK_PLACE])
@@ -203,13 +311,17 @@ class AdviceTest(unittest.TestCase):
         self.assertLess(len(b.advice.GUIDE), 4096)
 
 
+SAMPLE = {"weather": data.parse_weather(WEATHER), "tactics": data.tactics(data.parse_weather(WEATHER), DAY0),
+          "solunar": {"state": "soon", "label": "MAYOR 14:20"}, "today": 0, "lure": "Texas · Senko"}
+
+
 class FaceTest(unittest.TestCase):
     def size(self, png):
         self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
         return struct.unpack(">II", png[16:24])
 
     def test_renders_with_and_without_data(self):
-        self.assertEqual(self.size(face_image.render(b.SAMPLE, "PRUEBA", "Datos de ejemplo")), (932, 932))
+        self.assertEqual(self.size(face_image.render(SAMPLE, "HOY", "jue 24/12")), (932, 932))
         self.assertEqual(self.size(face_image.render({}, "x" * 200)), (932, 932))
 
     def test_moon(self):

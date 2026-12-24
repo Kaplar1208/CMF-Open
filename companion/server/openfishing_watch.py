@@ -6,8 +6,13 @@ La API de OpenFishing (v1.3.0) solo lee. Este servicio corre a su lado, sin modi
 de capturas de companion/apps/fishing.js. Responde {"saved": [ids], "rejected": {id: motivo}}.
 El id de la captura es la clave primaria: repetir un envío no la duplica. Solo stdlib.
 
-Uso: openfishing_watch.py <openfishing.db> [puerto]   (escucha solo en 127.0.0.1)
+El bot de Telegram (fishing_bot.py) usa el mismo servicio desde esta máquina, con una clave
+interna en vez del token de cada quien: «Authorization: Bot <clave>» y «X-User: <usuario>».
+Además de mandar capturas puede pedir GET /lures y GET /catches (las últimas 10). Lo que llega por el proxy no puede usar esa clave.
+
+Uso: openfishing_watch.py <openfishing.db> [puerto [archivo-clave-del-bot]]   (escucha solo en 127.0.0.1)
 """
+import hmac
 import json
 import math
 import re
@@ -16,6 +21,7 @@ import sys
 import time
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 MAX_BODY = 1_000_000
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
@@ -49,7 +55,28 @@ def notes_of(c, lure_found):
         out.append(f"luna {text(c['moon_phase'], 40)}")
     if c.get("solunar_window") in WINDOW:
         out.append(WINDOW[c["solunar_window"]])
-    return " · ".join(["Desde el reloj", *out])
+    return " · ".join(["Desde Telegram" if c.get("source") == "telegram" else "Desde el reloj", *out])
+
+
+def lures_of(db, user_id):
+    """Señuelos en uso (sin perdidos ni accesorios), favoritos primero."""
+    rows = db.execute("select id, name, color from lure where user_id=? and coalesce(lost,0)=0 and coalesce(type,'')<>'Accesorio'"
+                      " order by coalesce(favourite,0) desc, lure_number", (user_id,)).fetchall()
+    tags = {}
+    for lure, name in db.execute("select lure_id, name from tag"):
+        tags.setdefault(lure, []).append(name)
+    return [{"id": i, "name": " ".join(filter(None, (n, c))), "tags": tags.get(i, [])} for i, n, c in rows]
+
+
+def last_catches(db, user_id):
+    rows = db.execute("select c.caught_at, c.species, c.presentation, c.notes, l.name, l.color from fish_catch c"
+                      " left join lure l on l.id=c.lure_id where c.user_id=? order by c.caught_at desc limit 10", (user_id,))
+    out = []
+    for at, species, rig, notes, name, color in rows:
+        typed = re.search(r"Señuelo: ([^·]+)", notes or "")
+        out.append({"at": at, "species": None if species == SPECIES else species, "rig": rig,
+                    "lure": " ".join(filter(None, (name, color))) or (typed.group(1).strip() if typed else None)})
+    return out
 
 
 def save(db, user_id, catches):
@@ -88,6 +115,7 @@ def save(db, user_id, catches):
 
 class Handler(BaseHTTPRequestHandler):
     db_path = ""
+    bot_key = ""
     timeout = 30
 
     def reply(self, status, body):
@@ -100,11 +128,40 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
         self.close_connection = True
 
+    def user(self, db):
+        """Id del usuario que autoriza la petición, o None."""
+        kind, _, key = self.headers.get("Authorization", "").partition(" ")
+        key = key.strip()
+        if kind == "Bearer" and key:
+            row = db.execute("select id from user where api_token=? and disabled=0", (key,)).fetchone()
+        elif self.is_bot(kind, key):
+            row = db.execute("select id from user where username=? and disabled=0", (self.headers.get("X-User", ""),)).fetchone()
+        else:
+            row = None
+        return row and row[0]
+
+    def is_bot(self, kind, key):
+        proxied = any(h in self.headers for h in ("X-Forwarded-For", "X-Forwarded-Host", "Forwarded"))
+        return kind == "Bot" and bool(self.bot_key) and not proxied and hmac.compare_digest(key.encode(), self.bot_key.encode())
+
+    def do_GET(self):
+        kind, _, key = self.headers.get("Authorization", "").partition(" ")
+        read = {"/lures": lures_of, "/catches": last_catches}.get(self.path)
+        if not read or not self.is_bot(kind, key.strip()):
+            return self.reply(404, {"error": "no existe"})
+        db = sqlite3.connect(self.db_path, timeout=15)
+        try:
+            user = self.user(db)
+            return self.reply(200, read(db, user)) if user else self.reply(401, {"error": "usuario no válido"})
+        except sqlite3.Error as e:
+            print(f"base: {e}", file=sys.stderr, flush=True)
+            return self.reply(503, {"error": "base no disponible"})
+        finally:
+            db.close()
+
     def do_POST(self):
         if self.path.rstrip("/").rsplit("/", 1)[-1] != "catches":
             return self.reply(404, {"error": "no existe"})
-        auth = self.headers.get("Authorization", "")
-        token = auth[7:].strip() if auth.startswith("Bearer ") else ""
         try:
             size = int(self.headers.get("Content-Length", ""))
         except ValueError:
@@ -114,8 +171,7 @@ class Handler(BaseHTTPRequestHandler):
         db = sqlite3.connect(self.db_path, timeout=15)
         try:
             db.execute("pragma foreign_keys=on")
-            user = token and db.execute(
-                "select id from user where api_token=? and disabled=0", (token,)).fetchone()
+            user = self.user(db)
             if not user:
                 return self.reply(401, {"error": "token no válido"})
             try:
@@ -125,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(catches, list):
                 return self.reply(400, {"error": "se espera una lista"})
             with db:
-                saved, rejected = save(db, user[0], catches)
+                saved, rejected = save(db, user, catches)
             print(f"guardadas {len(saved)}, rechazadas {len(rejected)}", flush=True)
             return self.reply(200, {"saved": saved, "rejected": rejected})
         except sqlite3.Error as e:
@@ -140,4 +196,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     Handler.db_path = sys.argv[1]
+    if len(sys.argv) > 3:
+        Handler.bot_key = Path(sys.argv[3]).read_text().strip()
     ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2]) if len(sys.argv) > 2 else 3001), Handler).serve_forever()

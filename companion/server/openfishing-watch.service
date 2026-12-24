@@ -3,7 +3,8 @@ Description=Recibe capturas del reloj para OpenFishing
 After=network.target docker.service
 
 [Service]
-ExecStart=/usr/bin/python3 -I /usr/local/lib/openfishing_watch.py /opt/openfishing/data/openfishing.db 3001
+ExecStart=/usr/bin/python3 -I /usr/local/lib/openfishing_watch.py /opt/openfishing/data/openfishing.db 3001 ${CREDENTIALS_DIRECTORY}/bot
+LoadCredential=bot:/etc/fishing-bot/internal
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes

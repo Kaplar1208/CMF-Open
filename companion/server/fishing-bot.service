@@ -1,6 +1,6 @@
 [Unit]
 Description=Bot de Telegram con avisos de pesca
-After=network-online.target
+After=network-online.target openfishing-watch.service
 Wants=network-online.target
 ConditionPathExists=/etc/fishing-bot/token
 
@@ -10,7 +10,8 @@ StateDirectory=fishing-bot
 StateDirectoryMode=0700
 UMask=0077
 LoadCredential=token:/etc/fishing-bot/token
-ExecStart=/usr/bin/python3 -sE /usr/local/lib/fishing-bot/fishing_bot.py run ${CREDENTIALS_DIRECTORY}/token /var/lib/fishing-bot
+LoadCredential=internal:/etc/fishing-bot/internal
+ExecStart=/usr/bin/python3 -sE /usr/local/lib/fishing-bot/fishing_bot.py run ${CREDENTIALS_DIRECTORY}/token /var/lib/fishing-bot ${CREDENTIALS_DIRECTORY}/internal
 Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=30

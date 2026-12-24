@@ -12,6 +12,7 @@ for u in "$@"; do
 done
 umask 077
 install -d -m 700 /etc/fishing-bot
+[ -s /etc/fishing-bot/internal ] || { openssl rand -hex 32 > /etc/fishing-bot/internal; systemctl try-restart openfishing-watch; }
 if [ "$NEW" = 1 ] || [ ! -s "$T" ]; then
   trap 'rm -f "$T.new"' EXIT
   while :; do
