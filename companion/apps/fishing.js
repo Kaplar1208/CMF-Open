@@ -2,6 +2,8 @@
 // Port a JS de custom/fishing/fishing_app.py (+ weather.py y storage.py) para CMF Companion.
 //   next/prev -> cambia de señuelo · play/pause -> registra una captura
 // Línea 1: "<señuelo> | <capturas de hoy>"; línea 2: "1013 hPa↑ | 12 km/h" (Open-Meteo).
+// Con la dirección y el token de OpenFishing, los señuelos salen de su inventario (GET
+// /api/v1/lures) y se guarda una copia para cuando no hay señal; la lista del teléfono es el respaldo.
 // Las capturas se guardan en watch.storage y, si hay URL y key de Supabase, se suben a la
 // tabla `catches` (las pendientes se reintentan en cada tick).
 // Con «Ubicación automática» el clima es el del sitio donde está el teléfono (watch.location(),
@@ -12,7 +14,7 @@
 export const manifest = {
   id: 'fishing',
   name: 'Pesca',
-  version: '1.6.0',
+  version: '1.7.0',
   author: 'cmf-companion',
   icon: '🎣',
   description: 'Selector de señuelos y registro de capturas con presión, viento y luna.',
@@ -34,7 +36,7 @@ export const manifest = {
       label: 'Señuelos',
       type: 'list',
       select: 'lure',
-      help: 'Marca el que estás usando; nombres cortos se leen mejor en el reloj',
+      help: 'Marca el que estás usando; nombres cortos se leen mejor en el reloj. Con OpenFishing conectado, esta lista es solo el respaldo',
       default: 'Senko Negro/Rojo (Texas)\nSenko Verde (Wacky)\nJig\nCrankbait',
     },
     { key: 'lure', label: 'Señuelo actual', type: 'number', default: 0 },
@@ -43,6 +45,9 @@ export const manifest = {
     { key: 'lat', label: 'Latitud', type: 'number', default: 0, help: 'Si no hay ubicación automática; en grados (p. ej. 19.43)' },
     { key: 'lon', label: 'Longitud', type: 'number', default: 0, help: 'En grados, negativa al oeste (p. ej. -99.13)' },
     { key: 'refreshMin', label: 'Actualizar clima cada (min)', type: 'number', default: 15 },
+    { key: 'ofUrl', label: 'OpenFishing: dirección (opcional)', type: 'text', default: '', help: 'https://… tal como la abres en el navegador' },
+    { key: 'ofToken', label: 'OpenFishing: token de API', type: 'text', default: '', help: 'En OpenFishing: Settings → My Account' },
+    { key: 'ofFavs', label: 'OpenFishing: solo favoritos', type: 'boolean', default: true, help: 'Si no has marcado ninguno, salen todos' },
     { key: 'supabaseUrl', label: 'Supabase URL (opcional)', type: 'text', default: '' },
     { key: 'supabaseKey', label: 'Supabase key (opcional)', type: 'text', default: '' },
   ],
@@ -394,8 +399,42 @@ export function countToday(catches, ms = Date.now()) {
   return catches.filter((c) => String(c.timestamp || '').slice(0, 10) === today).length
 }
 
+// ---- señuelos de OpenFishing ------------------------------------------------------------
+const OF_EVERY = 60 * 60000
+const OF_RETRY = 10 * 60000
+
+/**
+ * El inventario de OpenFishing como lista para el reloj: [{ id, name }]. Sin los perdidos ni los
+ * accesorios (type "Accesorio": anzuelos, plomos…), por número de señuelo; con `onlyFavs`, solo
+ * los favoritos si hay alguno. El color va en el nombre porque suele ser lo que los distingue.
+ */
+export function openFishingLures(rows, onlyFavs = true) {
+  if (!Array.isArray(rows)) throw new Error('respuesta inesperada')
+  const str = (v) => (v === null || v === undefined ? '' : String(v).replace(/\s+/g, ' ').trim())
+  let use = rows.filter((l) => l && l.id && str(l.name) && !l.lost && !/^accesorio/i.test(str(l.type)))
+  if (onlyFavs && use.some((l) => l.favourite)) use = use.filter((l) => l.favourite)
+  const order = (l) => (Number.isFinite(l.lureNumber) ? l.lureNumber : Infinity)
+  use.sort((a, b) => (order(a) === order(b) ? 0 : order(a) - order(b)))
+  const out = use.map((l) => {
+    const name = str(l.name)
+    const color = str(l.color)
+    const has = !color || name.toLowerCase().includes(color.toLowerCase())
+    return { id: String(l.id), name: has ? name : `${name} ${color}`, l }
+  })
+  // Dos iguales: se distinguen por peso o tamaño, y si no, por su número.
+  const count = {}
+  out.forEach((x) => { count[x.name] = (count[x.name] || 0) + 1 })
+  return out.map(({ id, name, l }) => {
+    if (count[name] < 2) return { id, name }
+    const extra = l.weight ? `${l.weight}g` : l.size ? `${l.size}cm` : `#${l.lureNumber}`
+    return { id, name: `${extra} ${name}` }
+  })
+}
+
 // ---- estado de la app -------------------------------------------------------------------
 let lures = []
+let ofLures = null // [{ id, name }] de OpenFishing en uso, o null si manda la lista del teléfono
+let ofNext = 0 // cuándo volver a pedirlos
 let idx = 0
 let weather = null
 let lastFetch = 0
@@ -433,6 +472,55 @@ async function locate(watch) {
   }
 }
 const catches = (watch) => watch.storage.get('catches', [])
+
+const ofConfig = (watch) => {
+  const url = String(watch.settings.ofUrl || '').trim().replace(/\/+$/, '')
+  const token = String(watch.settings.ofToken || '').trim()
+  // El token viaja en la petición: solo por HTTPS.
+  return /^https:\/\//i.test(url) && token ? { url, token } : null
+}
+
+/** Pone en uso la lista de OpenFishing (si hay) o la del teléfono, sin perder el señuelo actual. */
+function useLures(watch, fromOf) {
+  ofLures = fromOf && fromOf.length ? fromOf : null
+  if (ofLures) {
+    lures = ofLures.map((l) => l.name)
+    const id = watch.storage.get('ofLure', null)
+    idx = Math.max(0, ofLures.findIndex((l) => l.id === id))
+    return
+  }
+  lures = String(watch.settings.lures || '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  if (!lures.length) lures = ['Señuelo']
+  // El señuelo actual: se cambia con anterior/siguiente en el reloj o se marca en el teléfono.
+  // Vive en watch.storage.lure (el teléfono lo escribe ahí al marcarlo); el ajuste es el inicial.
+  idx = Math.min(Math.max(0, Math.trunc(num(watch.storage.get('lure', watch.settings.lure)))), lures.length - 1)
+}
+
+/** Baja los señuelos cada hora; sin red se queda con la copia y reintenta a los 10 min. */
+async function refreshLures(watch) {
+  const cfg = ofConfig(watch)
+  if (!cfg || Date.now() < ofNext) return
+  ofNext = Date.now() + OF_RETRY
+  try {
+    const r = await fetch(`${cfg.url}/api/v1/lures`, { headers: { Authorization: `Bearer ${cfg.token}`, Accept: 'application/json' } })
+    if (r.status === 401) throw new Error('el token no es válido')
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
+    const list = openFishingLures(await r.json(), watch.settings.ofFavs !== false)
+    ofNext = Date.now() + OF_EVERY
+    const before = JSON.stringify(ofLures)
+    watch.storage.set('ofLures', list)
+    useLures(watch, list)
+    if (JSON.stringify(ofLures) !== before) {
+      watch.log(list.length ? `OpenFishing: ${list.length} señuelos` : 'OpenFishing: sin señuelos; uso la lista del teléfono')
+      await render(watch)
+    }
+  } catch (e) {
+    watch.log(`OpenFishing: ${e.message}; uso ${ofLures ? 'la última copia' : 'la lista del teléfono'}`)
+  }
+}
 
 export function lines(lure, today, w, placeSet = true, sol = null, tac = null) {
   const suffix = ` | ${today}`
@@ -499,7 +587,7 @@ async function sync(watch) {
         'Content-Type': 'application/json',
         Prefer: 'return=minimal',
       },
-      body: JSON.stringify(todo.map(({ synced, ...rest }) => rest)),
+      body: JSON.stringify(todo.map(({ synced, lure_id, ...rest }) => rest)),
     })
     if (!r.ok) throw new Error(`HTTP ${r.status}`)
     // Releer: pudo entrar otra captura mientras esperábamos la red.
@@ -516,30 +604,27 @@ async function sync(watch) {
 
 export default {
   async start(watch) {
-    lures = String(watch.settings.lures || '')
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    if (!lures.length) lures = ['Señuelo']
-    // El señuelo actual: se cambia con anterior/siguiente en el reloj o se marca en el teléfono.
-    // Vive en watch.storage.lure (el teléfono lo escribe ahí al marcarlo); el ajuste es el inicial.
-    idx = Math.min(Math.max(0, Math.trunc(num(watch.storage.get('lure', watch.settings.lure)))), lures.length - 1)
+    ofNext = 0
+    useLures(watch, ofConfig(watch) ? watch.storage.get('ofLures', null) : null)
     autoPlace = watch.storage.get('autoPlace', null)
     const cached = watch.storage.get('weather', null)
     weather = cached ? { ...cached, stale: true } : null
     await render(watch)
     await refreshWeather(watch)
+    await refreshLures(watch)
     await sync(watch)
   },
 
   async onButton(watch, button) {
     if (button === 'next' || button === 'prev') {
       idx = (idx + (button === 'next' ? 1 : lures.length - 1)) % lures.length
-      watch.storage.set('lure', idx)
+      if (ofLures) watch.storage.set('ofLure', ofLures[idx].id)
+      else watch.storage.set('lure', idx)
       await render(watch)
     } else if (button === 'play' || button === 'pause') {
       const [lat, lon] = place(watch)
       const c = { ...makeCatch(lures[idx], lat, lon, weather), ...catchSolunar(currentSolunar(watch)) }
+      if (ofLures) c.lure_id = ofLures[idx].id // para enlazarla con el señuelo en OpenFishing
       const all = catches(watch)
       all.push(c)
       watch.storage.set('catches', all)
@@ -559,6 +644,7 @@ export default {
       await locate(watch)
       if (autoPlace) await refreshWeather(watch)
     }
+    await refreshLures(watch)
     // El día cambia a medianoche: el contador de hoy se recalcula al dibujar.
     await render(watch)
     await sync(watch)

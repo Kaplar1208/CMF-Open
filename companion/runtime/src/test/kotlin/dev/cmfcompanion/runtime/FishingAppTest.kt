@@ -142,6 +142,66 @@ class FishingAppTest {
         assertEquals(true, state["auto"]!!.jsonPrimitive.boolean)
     }
 
+    /** Lures from OpenFishing: filtered, sorted, kept offline, and linked to the catch by id. */
+    @Test
+    fun luresFromOpenFishing() = runBlocking {
+        val rows = """[
+            {"id":"b","lureNumber":2,"name":"Senko 5","color":"Verde","favourite":true,"lost":false,"type":"Vinilo"},
+            {"id":"a","lureNumber":1,"name":"Jig negro","color":"Negro","favourite":true,"lost":false,"type":"Jig"},
+            {"id":"c","lureNumber":3,"name":"Popper","color":null,"favourite":false,"lost":false,"type":"Popper"},
+            {"id":"d","lureNumber":4,"name":"Perdido","favourite":true,"lost":true},
+            {"id":"e","lureNumber":5,"name":"Anzuelo 3/0","favourite":true,"lost":false,"type":"Accesorio"}]"""
+        var status = 200
+        val asked = CopyOnWriteArrayList<HttpRequest>()
+        val net = AppHttp { req ->
+            if (!req.url.startsWith("https://of.example.test/")) return@AppHttp HttpResponse(req.url, 200, "OK", emptyMap(), meteo)
+            asked += req
+            if (status == 0) error("offline")
+            HttpResponse(req.url, status, "", emptyMap(), if (status == 200) rows else "{}")
+        }
+        val of = settings - "supabaseUrl" - "supabaseKey" +
+            mapOf("ofUrl" to JsonPrimitive("https://of.example.test/"), "ofToken" to JsonPrimitive("t0k"))
+        val storage = MemStorage()
+        val screen = FakeScreen()
+        val host = AppHost(source, screen, storage, http = net, savedSettings = of)
+        host.start()
+        until { screen.last("status")?.startsWith("status Jig negro | 0") == true }
+        assertEquals("https://of.example.test/api/v1/lures", asked.first().url)
+        assertEquals("Bearer t0k", asked.first().headers["Authorization"])
+        host.press("next")
+        until { screen.last("status")?.startsWith("status Senko 5 Verde | 0") == true }
+        host.press("play")
+        until { screen.calls.any { it.startsWith("card") } }
+        host.press("next") // only the two favourites: back to the first
+        until { screen.last("status")?.startsWith("status Jig negro | 1") == true }
+        host.press("prev")
+        until { screen.last("status")?.startsWith("status Senko 5 Verde | 1") == true }
+        host.stop()
+        val c = (Json.parseToJsonElement(storage.data["fishing"]!!["catches"]!!) as JsonArray).single() as JsonObject
+        assertEquals("b", c["lure_id"]!!.jsonPrimitive.content)
+        assertTrue("lure" !in storage.data["fishing"]!!, "the phone list keeps its own current lure")
+
+        // Without signal: the saved copy and the same lure.
+        status = 0
+        val offline = FakeScreen()
+        AppHost(source, offline, storage, http = net, savedSettings = of).run {
+            start(); until { offline.calls.isNotEmpty() }; stop()
+        }
+        assertTrue(offline.calls.first().startsWith("status Senko 5 Verde | 1"), offline.calls.first())
+
+        // A bad token and nothing saved, or plain http: the list of the phone.
+        status = 401
+        val before = asked.size
+        for (url in listOf("https://of.example.test", "http://of.example.test")) {
+            val s = FakeScreen()
+            AppHost(source, s, MemStorage(), http = net, savedSettings = of + ("ofUrl" to JsonPrimitive(url))).run {
+                start(); until { s.calls.any { it.startsWith("ticker") } }; stop()
+            }
+            assertTrue(s.last("status")!!.startsWith("status Crankbait | 0"), s.last("status"))
+        }
+        assertEquals(before + 1, asked.size, "the token never goes over plain http")
+    }
+
     @Test
     fun withoutPlaceItAsksForIt() = runBlocking {
         val screen = FakeScreen()
